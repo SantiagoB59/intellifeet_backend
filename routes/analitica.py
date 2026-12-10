@@ -2030,6 +2030,33 @@ def calcular_ranking(
         or "EFICIENCIA"
     ).upper()
 
+    # No mezclar km/galón con h/galón en el mismo ranking.
+    if indicador == "COMBUSTIBLE":
+
+        conteo_unidades = {}
+
+        for activo in activos:
+
+            unidad = activo.get("unidadConsumo")
+
+            if unidad:
+                conteo_unidades[unidad] = (
+                    conteo_unidades.get(unidad, 0) + 1
+                )
+
+        if conteo_unidades:
+
+            unidad_principal = max(
+                conteo_unidades,
+                key=conteo_unidades.get
+            )
+
+            activos = [
+                activo
+                for activo in activos
+                if activo.get("unidadConsumo") == unidad_principal
+            ]
+
     valores = []
 
     for activo in activos:
