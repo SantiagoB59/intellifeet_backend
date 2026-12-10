@@ -22,6 +22,10 @@ from models import (
     Inspeccion,
 )
 
+from services.tanqueo_service import (
+    calcular_metricas as calcular_metricas_tanqueo
+)
+
 
 analitica_bp = Blueprint(
     "analitica",
@@ -189,6 +193,62 @@ def obtener_filtros():
             activo_id = None
 
     return tipo_activo, activo_id
+
+
+# ============================================================
+# MÉTRICAS REALES DE TANQUEO
+# ============================================================
+
+def obtener_metricas_tanqueo(
+    tipo_activo,
+    activo_id,
+    fecha_inicio,
+    fecha_fin
+):
+    """
+    Calcula las métricas de combustible a partir de los tanqueos
+    reales registrados en el periodo seleccionado.
+
+    Se reutiliza el mismo servicio del módulo de tanqueo para que
+    analítica y tanqueo muestren exactamente los mismos números.
+    """
+
+    filtros = {
+        "fecha_desde": str(fecha_inicio),
+        "fecha_hasta": str(fecha_fin)
+    }
+
+    if activo_id is not None:
+
+        if tipo_activo == "VEHICULOS":
+
+            filtros["vehiculo_id"] = activo_id
+
+        elif tipo_activo == "MAQUINARIA":
+
+            filtros["maquinaria_id"] = activo_id
+
+        else:
+
+            # En el filtro "TODOS" no se sabe de antemano si
+            # el id corresponde a un vehículo o a una máquina.
+            # Se valida contra las tablas para no mezclar activos.
+            es_vehiculo = (
+                Vehiculo.query
+                .filter(Vehiculo.id == activo_id)
+                .first()
+                is not None
+            )
+
+            if es_vehiculo:
+
+                filtros["vehiculo_id"] = activo_id
+
+            else:
+
+                filtros["maquinaria_id"] = activo_id
+
+    return calcular_metricas_tanqueo(**filtros)
 
 
 # ============================================================
@@ -1315,10 +1375,39 @@ def calcular_rendimiento(
     vehiculos,
     maquinaria,
     fecha_inicio,
-    fecha_fin
+    fecha_fin,
+    metricas_tanqueo=None
 ):
 
     resultado = []
+
+    # ========================================================
+    # COMBUSTIBLE REAL POR ACTIVO
+    #
+    # Si el activo tiene tanqueos en el periodo, se usan sus
+    # galones, costo y rendimiento reales. Si no tiene, se
+    # mantiene la estimación anterior para no dejar el
+    # indicador vacío, pero se marca el origen.
+    # ========================================================
+
+    tanqueo_por_activo = {}
+
+    if metricas_tanqueo:
+
+        for item in metricas_tanqueo.get(
+            "por_activo",
+            []
+        ):
+
+            clave = (
+                item.get("tipo_activo"),
+                item.get("activo_id")
+            )
+
+            tanqueo_por_activo[clave] = item
+
+    # Galón = 3.78541 litros.
+    litros_por_galon = 3.78541
 
     # ========================================================
     # VEHÍCULOS
@@ -1334,14 +1423,78 @@ def calcular_rendimiento(
 
         consumo_l_km = obtener_consumo_vehiculo(
             vehiculo
+        ) or 0.25
+
+        # Rendimiento esperado según el tipo de vehículo.
+        # Se convierte de L/km a km/galón.
+        esperado_km_gal = (
+            litros_por_galon / consumo_l_km
+            if consumo_l_km > 0
+            else 0
         )
 
-        litros = (
-            km * consumo_l_km
+        tanqueo = tanqueo_por_activo.get(
+            ("VEHICULO", vehiculo.id),
+            {}
         )
 
-        costo_combustible = (
-            litros * PRECIO_DIESEL
+        # Si no hay lecturas GPS, el recorrido entre tanqueos
+        # sirve como fuente real de kilometraje.
+        km_tanqueo = numero(
+            tanqueo.get("recorrido")
+        )
+
+        if km <= 0 and km_tanqueo > 0:
+
+            km = km_tanqueo
+
+        galones_reales = numero(
+            tanqueo.get("total_galones")
+        )
+
+        costo_real = numero(
+            tanqueo.get("total_costo")
+        )
+
+        rendimiento_real = tanqueo.get(
+            "rendimiento"
+        )
+
+        if galones_reales > 0:
+
+            galones = galones_reales
+
+            costo_combustible = (
+                costo_real
+                if costo_real > 0
+                else galones * PRECIO_DIESEL
+            )
+
+            origen_combustible = "TANQUEO"
+
+        else:
+
+            litros_estimados = km * consumo_l_km
+
+            galones = (
+                litros_estimados
+                / litros_por_galon
+            )
+
+            costo_combustible = (
+                galones * PRECIO_DIESEL
+            )
+
+            origen_combustible = "ESTIMADO"
+
+        rendimiento = (
+            numero(rendimiento_real)
+            if rendimiento_real not in (None, 0)
+            else (
+                km / galones
+                if galones > 0
+                else 0
+            )
         )
 
         mantenimientos = (
@@ -1382,10 +1535,29 @@ def calcular_rendimiento(
         # 20% mantenimiento
         # ----------------------------------------------------
 
-        eficiencia_combustible = (
-            100
-            if km > 0 and litros <= 0
-            else (
+        if origen_combustible == "TANQUEO":
+
+            eficiencia_combustible = (
+                max(
+                    0,
+                    min(
+                        100,
+                        (
+                            rendimiento
+                            / esperado_km_gal
+                        ) * 100
+                    )
+                )
+                if (
+                    esperado_km_gal > 0
+                    and rendimiento > 0
+                )
+                else 0
+            )
+
+        else:
+
+            eficiencia_combustible = (
                 100
                 if consumo_l_km <= 0.25
                 else max(
@@ -1400,7 +1572,6 @@ def calcular_rendimiento(
                     )
                 )
             )
-        )
 
         costo_score = (
             100
@@ -1459,34 +1630,65 @@ def calcular_rendimiento(
                 "km",
 
             "consumo":
-                numero(
-                    (
-                        km / litros
-                        if litros > 0
-                        else 0
-                    )
-                ),
+                numero(rendimiento),
 
             "unidadConsumo":
-                "km/L",
+                "km/gal",
 
             "consumoPorcentaje":
-                min(
-                    100,
-                    max(
-                        0,
-                        numero(
-                            (
-                                0.25
-                                /
-                                consumo_l_km
-                            ) * 100
-                        )
-                    )
+                numero(
+                    eficiencia_combustible
+                ),
+
+            "galones":
+                numero(galones),
+
+            "galonesReales":
+                numero(galones_reales),
+
+            "galonesUsados":
+                numero(tanqueo.get("galones_usados")),
+
+            "recorridoReal":
+                numero(tanqueo.get("recorrido")),
+
+            "origenCombustible":
+                origen_combustible,
+
+            "tanqueos":
+                numero(tanqueo.get("tanqueos")),
+
+            "rendimientoReal":
+                numero(rendimiento_real),
+
+            "desviacionRendimiento":
+                (
+                    tanqueo.get("desviacion_porcentual")
+                    if tanqueo
+                    else None
+                ),
+
+            "estadoRendimiento":
+                (
+                    tanqueo.get("estado_rendimiento")
+                    if tanqueo
+                    else "SIN_DATOS"
+                ),
+
+            "alertaRendimiento":
+                bool(tanqueo.get("alerta_rendimiento")),
+
+            "eficienciaCombustible":
+                numero(
+                    eficiencia_combustible
                 ),
 
             "litrosEstimados":
-                numero(litros),
+                numero(
+                    galones * litros_por_galon
+                    if origen_combustible == "ESTIMADO"
+                    else 0
+                ),
 
             "costoCombustible":
                 numero(
@@ -1529,14 +1731,75 @@ def calcular_rendimiento(
             obtener_consumo_maquinaria(
                 maquina
             )
+            or 6.0
         )
 
-        litros = (
-            horas * consumo_l_h
+        esperado_h_gal = (
+            litros_por_galon / consumo_l_h
+            if consumo_l_h > 0
+            else 0
         )
 
-        costo_combustible = (
-            litros * PRECIO_DIESEL
+        tanqueo = tanqueo_por_activo.get(
+            ("MAQUINARIA", maquina.id),
+            {}
+        )
+
+        horas_tanqueo = numero(
+            tanqueo.get("recorrido")
+        )
+
+        if horas <= 0 and horas_tanqueo > 0:
+
+            horas = horas_tanqueo
+
+        galones_reales = numero(
+            tanqueo.get("total_galones")
+        )
+
+        costo_real = numero(
+            tanqueo.get("total_costo")
+        )
+
+        rendimiento_real = tanqueo.get(
+            "rendimiento"
+        )
+
+        if galones_reales > 0:
+
+            galones = galones_reales
+
+            costo_combustible = (
+                costo_real
+                if costo_real > 0
+                else galones * PRECIO_DIESEL
+            )
+
+            origen_combustible = "TANQUEO"
+
+        else:
+
+            litros_estimados = horas * consumo_l_h
+
+            galones = (
+                litros_estimados
+                / litros_por_galon
+            )
+
+            costo_combustible = (
+                galones * PRECIO_DIESEL
+            )
+
+            origen_combustible = "ESTIMADO"
+
+        rendimiento = (
+            numero(rendimiento_real)
+            if rendimiento_real not in (None, 0)
+            else (
+                horas / galones
+                if galones > 0
+                else 0
+            )
         )
 
         mantenimientos = (
@@ -1569,21 +1832,43 @@ def calcular_rendimiento(
             else 0
         )
 
-        eficiencia_combustible = (
-            max(
-                0,
-                min(
-                    100,
-                    (
-                        6.0
-                        /
-                        consumo_l_h
-                    ) * 100
+        if origen_combustible == "TANQUEO":
+
+            eficiencia_combustible = (
+                max(
+                    0,
+                    min(
+                        100,
+                        (
+                            rendimiento
+                            / esperado_h_gal
+                        ) * 100
+                    )
                 )
+                if (
+                    esperado_h_gal > 0
+                    and rendimiento > 0
+                )
+                else 0
             )
-            if consumo_l_h > 0
-            else 0
-        )
+
+        else:
+
+            eficiencia_combustible = (
+                max(
+                    0,
+                    min(
+                        100,
+                        (
+                            6.0
+                            /
+                            consumo_l_h
+                        ) * 100
+                    )
+                )
+                if consumo_l_h > 0
+                else 0
+            )
 
         costo_score = (
             100
@@ -1628,30 +1913,65 @@ def calcular_rendimiento(
                 "h",
 
             "consumo":
-                numero(
-                    consumo_l_h
-                ),
+                numero(rendimiento),
 
             "unidadConsumo":
-                "L/h",
+                "h/gal",
 
             "consumoPorcentaje":
-                min(
-                    100,
-                    max(
-                        0,
-                        numero(
-                            (
-                                6.0
-                                /
-                                consumo_l_h
-                            ) * 100
-                        )
-                    )
+                numero(
+                    eficiencia_combustible
+                ),
+
+            "galones":
+                numero(galones),
+
+            "galonesReales":
+                numero(galones_reales),
+
+            "galonesUsados":
+                numero(tanqueo.get("galones_usados")),
+
+            "recorridoReal":
+                numero(tanqueo.get("recorrido")),
+
+            "origenCombustible":
+                origen_combustible,
+
+            "tanqueos":
+                numero(tanqueo.get("tanqueos")),
+
+            "rendimientoReal":
+                numero(rendimiento_real),
+
+            "desviacionRendimiento":
+                (
+                    tanqueo.get("desviacion_porcentual")
+                    if tanqueo
+                    else None
+                ),
+
+            "estadoRendimiento":
+                (
+                    tanqueo.get("estado_rendimiento")
+                    if tanqueo
+                    else "SIN_DATOS"
+                ),
+
+            "alertaRendimiento":
+                bool(tanqueo.get("alerta_rendimiento")),
+
+            "eficienciaCombustible":
+                numero(
+                    eficiencia_combustible
                 ),
 
             "litrosEstimados":
-                numero(litros),
+                numero(
+                    galones * litros_por_galon
+                    if origen_combustible == "ESTIMADO"
+                    else 0
+                ),
 
             "costoCombustible":
                 numero(
@@ -1694,6 +2014,17 @@ def calcular_ranking(
 
         return [], []
 
+    # Los activos sin uso en el periodo no deben aparecer en el
+    # ranking, porque su valor en cero distorsiona el resultado.
+    activos_con_uso = [
+        activo
+        for activo in activos
+        if (activo.get("uso") or 0) > 0
+    ]
+
+    if activos_con_uso:
+        activos = activos_con_uso
+
     indicador = (
         indicador
         or "EFICIENCIA"
@@ -1711,23 +2042,9 @@ def calcular_ranking(
 
         elif indicador == "COMBUSTIBLE":
 
-            if activo["unidadConsumo"] == "km/L":
-
-                valor = activo["consumo"]
-
-            else:
-
-                # Para L/h:
-                # menor consumo = mejor.
-                consumo = (
-                    activo["consumo"]
-                )
-
-                valor = (
-                    100 / consumo
-                    if consumo > 0
-                    else 0
-                )
+            # Tanto km/gal como h/gal expresan rendimiento:
+            # un valor más alto significa mejor desempeño.
+            valor = activo["consumo"]
 
         elif indicador == "DISPONIBILIDAD":
 
@@ -1988,6 +2305,22 @@ def obtener_analitica():
         ]
 
         # ----------------------------------------------------
+        # TANQUEOS REALES
+        # ----------------------------------------------------
+
+        metricas_tanqueo = obtener_metricas_tanqueo(
+            tipo_activo,
+            activo_id,
+            fecha_inicio,
+            fecha_fin
+        )
+
+        resumen_tanqueo = (
+            metricas_tanqueo.get("resumen", {})
+            or {}
+        )
+
+        # ----------------------------------------------------
         # KM
         # ----------------------------------------------------
 
@@ -2035,24 +2368,25 @@ def obtener_analitica():
             vehiculos,
             maquinaria,
             fecha_inicio,
-            fecha_fin
+            fecha_fin,
+            metricas_tanqueo
         )
 
         # ----------------------------------------------------
         # COMBUSTIBLE
         # ----------------------------------------------------
 
-        litros_vehiculos = sum(
+        galones_vehiculos = sum(
             numero(
-                activo["litrosEstimados"]
+                activo.get("galones")
             )
             for activo in rendimiento
             if activo["unidad"] == "km"
         )
 
-        litros_maquinaria = sum(
+        galones_maquinaria = sum(
             numero(
-                activo["litrosEstimados"]
+                activo.get("galones")
             )
             for activo in rendimiento
             if activo["unidad"] == "h"
@@ -2074,10 +2408,10 @@ def obtener_analitica():
             if activo["unidad"] == "h"
         )
 
-        litros_totales = (
-            litros_vehiculos
+        galones_totales = (
+            galones_vehiculos
             +
-            litros_maquinaria
+            galones_maquinaria
         )
 
         costo_combustible = (
@@ -2087,7 +2421,10 @@ def obtener_analitica():
         )
 
         # ----------------------------------------------------
-        # CONSUMO PROMEDIO
+        # CONSUMO PROMEDIO REAL
+        #
+        # Se expresa en km/galón para vehículos.
+        # Si el filtro es solo maquinaria, se usa h/galón.
         # ----------------------------------------------------
 
         km_vehiculos = sum(
@@ -2096,11 +2433,129 @@ def obtener_analitica():
             if activo["unidad"] == "km"
         )
 
-        consumo_promedio = (
-            km_vehiculos
-            /
-            litros_vehiculos
-            if litros_vehiculos > 0
+        horas_maquinaria = sum(
+            activo["uso"]
+            for activo in rendimiento
+            if activo["unidad"] == "h"
+        )
+
+        # El indicador global de kilómetros debe usar el
+        # mismo recorrido que se muestra en rendimiento.
+        km_recorridos = numero(km_vehiculos)
+
+        # Para el rendimiento real se usan únicamente los
+        # galones consumidos entre lecturas, igual que en el
+        # módulo de tanqueo. Así el indicador coincide.
+        galones_usados_vehiculos = sum(
+            numero(activo.get("galonesUsados"))
+            for activo in rendimiento
+            if (
+                activo["unidad"] == "km"
+                and activo.get("origenCombustible") == "TANQUEO"
+            )
+        )
+
+        recorrido_real_vehiculos = sum(
+            numero(activo.get("recorridoReal"))
+            for activo in rendimiento
+            if (
+                activo["unidad"] == "km"
+                and activo.get("origenCombustible") == "TANQUEO"
+            )
+        )
+
+        galones_usados_maquinaria = sum(
+            numero(activo.get("galonesUsados"))
+            for activo in rendimiento
+            if (
+                activo["unidad"] == "h"
+                and activo.get("origenCombustible") == "TANQUEO"
+            )
+        )
+
+        recorrido_real_maquinaria = sum(
+            numero(activo.get("recorridoReal"))
+            for activo in rendimiento
+            if (
+                activo["unidad"] == "h"
+                and activo.get("origenCombustible") == "TANQUEO"
+            )
+        )
+
+        if (
+            recorrido_real_vehiculos > 0
+            and galones_usados_vehiculos > 0
+        ):
+
+            consumo_promedio = (
+                recorrido_real_vehiculos
+                /
+                galones_usados_vehiculos
+            )
+
+            unidad_consumo_promedio = "km/gal"
+
+        elif (
+            recorrido_real_maquinaria > 0
+            and galones_usados_maquinaria > 0
+        ):
+
+            consumo_promedio = (
+                recorrido_real_maquinaria
+                /
+                galones_usados_maquinaria
+            )
+
+            unidad_consumo_promedio = "h/gal"
+
+        elif km_vehiculos > 0 and galones_vehiculos > 0:
+
+            consumo_promedio = (
+                km_vehiculos
+                /
+                galones_vehiculos
+            )
+
+            unidad_consumo_promedio = "km/gal"
+
+        elif horas_maquinaria > 0 and galones_maquinaria > 0:
+
+            consumo_promedio = (
+                horas_maquinaria
+                /
+                galones_maquinaria
+            )
+
+            unidad_consumo_promedio = "h/gal"
+
+        else:
+
+            consumo_promedio = 0
+            unidad_consumo_promedio = "km/gal"
+
+        # ----------------------------------------------------
+        # EFICIENCIA COMBUSTIBLE GLOBAL
+        # ----------------------------------------------------
+
+        activos_eficiencia = [
+            activo
+            for activo in rendimiento
+            if (activo["uso"] or 0) > 0
+        ] or rendimiento
+
+        peso_eficiencia = sum(
+            (activo["uso"] or 1)
+            for activo in activos_eficiencia
+        )
+
+        eficiencia_combustible = (
+            sum(
+                activo["eficienciaCombustible"]
+                * (activo["uso"] or 1)
+                for activo in activos_eficiencia
+            )
+            / peso_eficiencia
+            if peso_eficiencia > 0
             else 0
         )
 
@@ -2304,16 +2759,6 @@ def obtener_analitica():
         # EFICIENCIA GLOBAL
         # ----------------------------------------------------
 
-        eficiencia_combustible = 0
-
-        if km_vehiculos > 0:
-
-            eficiencia_combustible = (
-                consumo_promedio
-                /
-                0.25
-            ) * 100
-
         eficiencia_combustible = max(
             0,
             min(
@@ -2348,6 +2793,9 @@ def obtener_analitica():
         consumo_combustible = []
 
         for activo in rendimiento:
+
+            if (activo.get("uso") or 0) <= 0:
+                continue
 
             consumo_combustible.append({
 
@@ -2508,14 +2956,42 @@ def obtener_analitica():
                         consumo_promedio
                     ),
 
+                "unidadConsumoPromedio":
+                    unidad_consumo_promedio,
+
                 "eficienciaCombustible":
                     numero(
                         eficiencia_combustible
                     ),
 
+                "galonesCombustible":
+                    numero(
+                        galones_totales
+                    ),
+
                 "litrosCombustible":
                     numero(
-                        litros_totales
+                        galones_totales
+                        * 3.78541
+                    ),
+
+                "tanqueos":
+                    resumen_tanqueo.get(
+                        "tanqueos",
+                        0
+                    ),
+
+                "precioGalonPromedio":
+                    numero(
+                        resumen_tanqueo.get(
+                            "precio_galon_promedio"
+                        )
+                    ),
+
+                "alertasRendimiento":
+                    resumen_tanqueo.get(
+                        "alertas_rendimiento",
+                        0
                     ),
 
                 "costoCombustible":
@@ -2581,10 +3057,30 @@ def obtener_analitica():
             "graficaKm":
                 grafica_km,
 
+            "tanqueo":
+                metricas_tanqueo,
+
             "combustible": {
 
                 "tipoCalculo":
-                    "ESTIMADO",
+                    (
+                        "TANQUEO"
+                        if resumen_tanqueo.get(
+                            "tanqueos",
+                            0
+                        ) > 0
+                        else "ESTIMADO"
+                    ),
+
+                "fuente":
+                    (
+                        "Tanqueos registrados en el periodo"
+                        if resumen_tanqueo.get(
+                            "tanqueos",
+                            0
+                        ) > 0
+                        else "Estimación según el tipo de activo"
+                    ),
 
                 "precioDiesel":
                     PRECIO_DIESEL,
@@ -2592,14 +3088,31 @@ def obtener_analitica():
                 "precioGasolina":
                     PRECIO_GASOLINA,
 
+                "galonesVehiculos":
+                    numero(
+                        galones_vehiculos
+                    ),
+
+                "galonesMaquinaria":
+                    numero(
+                        galones_maquinaria
+                    ),
+
+                "galonesTotales":
+                    numero(
+                        galones_totales
+                    ),
+
                 "litrosVehiculos":
                     numero(
-                        litros_vehiculos
+                        galones_vehiculos
+                        * 3.78541
                     ),
 
                 "litrosMaquinaria":
                     numero(
-                        litros_maquinaria
+                        galones_maquinaria
+                        * 3.78541
                     ),
 
                 "costoVehiculos":
@@ -2610,6 +3123,39 @@ def obtener_analitica():
                 "costoMaquinaria":
                     numero(
                         costo_combustible_maquinaria
+                    ),
+
+                "costoTotal":
+                    numero(
+                        costo_combustible
+                    ),
+
+                "rendimientoPromedio":
+                    resumen_tanqueo.get(
+                        "rendimiento_promedio"
+                    ),
+
+                "precioGalonPromedio":
+                    resumen_tanqueo.get(
+                        "precio_galon_promedio"
+                    ),
+
+                "tanqueos":
+                    resumen_tanqueo.get(
+                        "tanqueos",
+                        0
+                    ),
+
+                "alertasRendimiento":
+                    resumen_tanqueo.get(
+                        "alertas_rendimiento",
+                        0
+                    ),
+
+                "toleranciaRendimiento":
+                    resumen_tanqueo.get(
+                        "tolerancia_rendimiento",
+                        3
                     )
             }
         }

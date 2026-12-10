@@ -1004,6 +1004,25 @@ def calcular_metricas(
     total_galones_usados = Decimal("0")
     total_tanqueos = len(tanqueos)
 
+    # Totales separados por unidad. Un km/galón y un h/galón
+    # no se pueden promediar entre sí.
+    totales_tipo = {
+        "VEHICULO": {
+            "galones": Decimal("0"),
+            "costo": Decimal("0"),
+            "recorrido": Decimal("0"),
+            "galones_usados": Decimal("0"),
+            "tanqueos": 0
+        },
+        "MAQUINARIA": {
+            "galones": Decimal("0"),
+            "costo": Decimal("0"),
+            "recorrido": Decimal("0"),
+            "galones_usados": Decimal("0"),
+            "tanqueos": 0
+        }
+    }
+
     for grupo in grupos.values():
         registros = grupo["registros"]
 
@@ -1162,6 +1181,14 @@ def calcular_metricas(
             )
         })
 
+        tipo_activo = grupo["tipo_activo"]
+
+        totales_tipo[tipo_activo]["galones"] += galones_activo
+        totales_tipo[tipo_activo]["costo"] += costo_activo
+        totales_tipo[tipo_activo]["recorrido"] += recorrido
+        totales_tipo[tipo_activo]["galones_usados"] += galones_usados
+        totales_tipo[tipo_activo]["tanqueos"] += len(registros)
+
         total_galones += galones_activo
         total_costo += costo_activo
         total_recorrido += recorrido
@@ -1248,12 +1275,73 @@ def calcular_metricas(
     ]
 
     # --------------------------------------------------------
+    # TIPO PRINCIPAL
+    #
+    # Si hay vehículos y maquinaria al mismo tiempo, el
+    # rendimiento general se calcula con el tipo que tenga
+    # lecturas de rendimiento y más tanqueos. Nunca se mezclan
+    # km/galón con h/galón.
+    # --------------------------------------------------------
+    candidatos = [
+        tipo
+        for tipo in ("VEHICULO", "MAQUINARIA")
+        if totales_tipo[tipo]["galones_usados"] > 0
+    ]
+
+    if candidatos:
+        tipo_principal = max(
+            candidatos,
+            key=lambda tipo: totales_tipo[tipo]["tanqueos"]
+        )
+    elif (
+        totales_tipo["VEHICULO"]["tanqueos"]
+        >= totales_tipo["MAQUINARIA"]["tanqueos"]
+    ):
+        tipo_principal = "VEHICULO"
+    else:
+        tipo_principal = "MAQUINARIA"
+
+    unidad_principal = (
+        "KM"
+        if tipo_principal == "VEHICULO"
+        else "HORAS"
+    )
+
+    def resumen_tipo(tipo):
+        datos = totales_tipo[tipo]
+
+        return {
+            "tanqueos": datos["tanqueos"],
+            "total_galones": _numero(datos["galones"]),
+            "total_costo": _numero(datos["costo"]),
+            "recorrido": _numero(datos["recorrido"]),
+            "rendimiento_promedio": _seguro_dividir(
+                datos["recorrido"],
+                datos["galones_usados"]
+            ),
+            "costo_por_unidad": _seguro_dividir(
+                datos["costo"],
+                datos["recorrido"]
+            ),
+            "unidad": "KM" if tipo == "VEHICULO" else "HORAS"
+        }
+
+    # --------------------------------------------------------
     # RESPUESTA
     # --------------------------------------------------------
     activos_con_rendimiento = [
         a for a in por_activo
-        if a["rendimiento"] is not None
+        if (
+            a["rendimiento"] is not None
+            and a["unidad"] == unidad_principal
+        )
     ]
+
+    if not activos_con_rendimiento:
+        activos_con_rendimiento = [
+            a for a in por_activo
+            if a["rendimiento"] is not None
+        ]
 
     mejor = None
     peor = None
@@ -1273,6 +1361,8 @@ def calcular_metricas(
         if activo["alerta_rendimiento"]
     ]
 
+    principales = totales_tipo[tipo_principal]
+
     return {
         "resumen": {
             "tanqueos": total_tanqueos,
@@ -1281,17 +1371,21 @@ def calcular_metricas(
             "total_costo": _numero(total_costo),
             "recorrido_total": _numero(total_recorrido),
             "rendimiento_promedio": _seguro_dividir(
-                total_recorrido,
-                total_galones_usados
+                principales["recorrido"],
+                principales["galones_usados"]
             ),
             "costo_por_unidad": _seguro_dividir(
-                total_costo,
-                total_recorrido
+                principales["costo"],
+                principales["recorrido"]
             ),
             "precio_galon_promedio": _seguro_dividir(
                 total_costo,
                 total_galones
             ),
+            "unidad_rendimiento": unidad_principal,
+            "tipo_principal": tipo_principal,
+            "resumen_vehiculos": resumen_tipo("VEHICULO"),
+            "resumen_maquinaria": resumen_tipo("MAQUINARIA"),
             "alertas_rendimiento": len(alertas_rendimiento),
             "tolerancia_rendimiento": TOLERANCIA_RENDIMIENTO
         },
