@@ -27,6 +27,9 @@ from models import (
     Consorcio,
 )
 from services.alertas_service import crear_alerta
+from services.asociaciones_vehiculos_service import (
+    propagar_kilometraje_cabezote
+)
 from datetime import datetime
 from sqlalchemy import func
 import os
@@ -1180,6 +1183,21 @@ class InspeccionService:
 
                 if vehiculo:
                     vehiculo.km_actual = lectura
+
+                    # Si el cabezote tiene un vehículo no automotor
+                    # asociado, la diferencia recorrida se acumula
+                    # también en ese remolque/tanque.
+                    try:
+                        propagar_kilometraje_cabezote(
+                            vehiculo,
+                            lectura,
+                            inspeccion.id
+                        )
+                    except Exception as error:
+                        print(
+                            "❌ No se pudo propagar el kilometraje "
+                            f"al vehículo asociado: {error}"
+                        )
 
 
         # =====================================================

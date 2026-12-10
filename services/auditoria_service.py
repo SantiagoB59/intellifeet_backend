@@ -94,6 +94,7 @@ MODULOS_LEGIBLES = {
     'maquinaria': 'Maquinaria',
     'tanqueos': 'Tanqueos',
     'consorcios': 'Consorcios',
+    'asociaciones-vehiculos': 'Asociaciones de vehículos',
     'inspecciones': 'Preoperacionales',
     'mantenimientos': 'Mantenimientos',
     'mantenimiento_plan': 'Planes de mantenimiento',

@@ -55,13 +55,19 @@ def asegurar_esquema_consorcio():
     Se ejecuta al iniciar la aplicación. Es segura de repetir.
     """
 
-    from models import Consorcio
+    from models import Consorcio, AsociacionVehiculo
 
     engine = db.engine
     inspector = inspect(engine)
 
     if "consorcio" not in inspector.get_table_names():
         Consorcio.__table__.create(
+            bind=engine,
+            checkfirst=True
+        )
+
+    if "asociaciones_vehiculos" not in inspector.get_table_names():
+        AsociacionVehiculo.__table__.create(
             bind=engine,
             checkfirst=True
         )

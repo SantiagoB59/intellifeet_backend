@@ -35,6 +35,7 @@ from routes.analitica import analitica_bp
 from routes.control_diario import control_diario_bp
 from routes.tanqueos import tanqueos_bp
 from routes.consorcios import consorcios_bp
+from routes.asociaciones_vehiculos import asociaciones_vehiculos_bp
 from routes.auditoria import auditoria_bp
 from services.auditoria_service import (
     registrar_desde_request,
@@ -118,6 +119,10 @@ def create_app():
     app.register_blueprint(control_diario_bp, url_prefix="/api/control-diario")
     app.register_blueprint(tanqueos_bp, url_prefix="/api/tanqueos")
     app.register_blueprint(consorcios_bp, url_prefix="/api/consorcios")
+    app.register_blueprint(
+        asociaciones_vehiculos_bp,
+        url_prefix="/api/asociaciones-vehiculos"
+    )
     app.register_blueprint(auditoria_bp, url_prefix="/api/auditoria")
 
     # ==============================
