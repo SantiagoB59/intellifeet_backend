@@ -32,29 +32,65 @@ def crear_plan(maquinaria_id):
         maquinaria.horometro_actual or 0
     )
 
+    plan_item = PlanItem.query.get(
+        data.get('plan_item_id')
+    )
+
+    es_correctivo = (
+        codigo_tipo_mantenimiento(
+            plan_item.tipo_mantenimiento
+            if plan_item
+            else None
+        ) == 'CR'
+    )
+
     frecuencia_horas = data.get('frecuencia_horas')
 
-    if not frecuencia_horas:
+    if not es_correctivo and not frecuencia_horas:
         return jsonify({
             "error": "frecuencia_horas es requerida"
         }), 400
+
+    if es_correctivo:
+        try:
+            ultima_horas = float(
+                data.get('horometro_realizado')
+                or maquinaria.horometro_actual
+                or 0
+            )
+        except (TypeError, ValueError):
+            ultima_horas = maquinaria.horometro_actual or 0
+
+        try:
+            ultima_fecha = date.fromisoformat(
+                str(data.get('fecha_realizado'))[:10]
+            )
+        except (TypeError, ValueError):
+            ultima_fecha = date.today()
+    else:
+        ultima_horas = horometro_base
+        ultima_fecha = date.today()
 
     mpi = MaquinariaPlanItem(
         maquinaria_id=maquinaria.id,
 
         plan_item_id=data.get('plan_item_id'),
 
-        frecuencia_horas=int(frecuencia_horas),
+        frecuencia_horas=(
+            None if es_correctivo
+            else int(frecuencia_horas)
+        ),
 
-        alerta_horas=int(
-            data.get('alerta_horas', 20)
+        alerta_horas=(
+            None if es_correctivo
+            else int(data.get('alerta_horas', 20))
         ),
 
         horas_base=horometro_base,
 
-        ultima_horas=horometro_base,
+        ultima_horas=ultima_horas,
 
-        ultima_fecha=date.today(),
+        ultima_fecha=ultima_fecha,
 
         activo=True
     )
@@ -360,6 +396,28 @@ def actualizar_plan(id):
 
         if 'alerta_horas' in data:
             mpi.alerta_horas = data.get('alerta_horas')
+
+        if (
+            'horometro_realizado' in data
+            or 'ultima_horas' in data
+        ):
+            valor = data.get(
+                'horometro_realizado',
+                data.get('ultima_horas')
+            )
+
+            try:
+                mpi.ultima_horas = float(valor)
+            except (TypeError, ValueError):
+                pass
+
+        if data.get('fecha_realizado'):
+            try:
+                mpi.ultima_fecha = date.fromisoformat(
+                    str(data.get('fecha_realizado'))[:10]
+                )
+            except (TypeError, ValueError):
+                pass
 
     db.session.commit()
 
