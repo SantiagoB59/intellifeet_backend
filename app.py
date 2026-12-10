@@ -33,6 +33,13 @@ from routes.usuarios import usuarios_bp
 from routes.usuario_documento_routes import (usuario_documento_bp)
 from routes.analitica import analitica_bp
 from routes.control_diario import control_diario_bp
+from routes.tanqueos import tanqueos_bp
+from routes.consorcios import consorcios_bp
+from routes.auditoria import auditoria_bp
+from services.auditoria_service import (
+    registrar_desde_request,
+    asegurar_tabla_auditoria
+)
 # 🔥 sockets
 from sockets.socket_handler import socketio, iniciar_worker
 
@@ -82,6 +89,8 @@ def create_app():
     os.makedirs('uploads/vehiculos', exist_ok=True)
     os.makedirs('uploads/inspecciones', exist_ok=True)
     os.makedirs('uploads/controles_diarios',exist_ok=True)
+    os.makedirs('uploads/tanqueos', exist_ok=True)
+    os.makedirs('uploads/consorcios', exist_ok=True)
 
     # ==============================
     # BLUEPRINTS
@@ -107,6 +116,36 @@ def create_app():
     app.register_blueprint(usuario_documento_bp)
     app.register_blueprint(analitica_bp)
     app.register_blueprint(control_diario_bp, url_prefix="/api/control-diario")
+    app.register_blueprint(tanqueos_bp, url_prefix="/api/tanqueos")
+    app.register_blueprint(consorcios_bp, url_prefix="/api/consorcios")
+    app.register_blueprint(auditoria_bp, url_prefix="/api/auditoria")
+
+    # ==============================
+    # ESQUEMA DE CONSORCIOS / AUDITORÍA
+    # ==============================
+    try:
+        from services.esquema_consorcio import asegurar_esquema_consorcio
+
+        with app.app_context():
+            asegurar_esquema_consorcio()
+    except Exception as e:
+        print(f"No se pudo verificar el esquema de consorcios: {e}")
+
+    try:
+        with app.app_context():
+            asegurar_tabla_auditoria()
+    except Exception as e:
+        print(f"No se pudo verificar la tabla de auditoría: {e}")
+
+    @app.after_request
+    def auditar_movimiento(response):
+        try:
+            registrar_desde_request(response)
+        except Exception:
+            pass
+
+        return response
+
     # ==============================
     # SERVIR IMÁGENES
     # ==============================

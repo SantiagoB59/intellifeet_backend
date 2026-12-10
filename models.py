@@ -7,6 +7,39 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 # from models.alerta import Alerta
+
+# =====================================================
+# TIPO DE MANTENIMIENTO -> CÓDIGO USADO EN LA INTERFAZ
+# =====================================================
+# La tabla `tipo_mantenimiento` de plan_items guarda valores
+# largos (PREVENTIVO, INSPECCION, ...), mientras que las
+# tablas de mantenimientos guardan un código corto.
+# Esta función evita que se visualicen valores distintos
+# para el mismo mantenimiento.
+CODIGOS_TIPO_MANTENIMIENTO = {
+    'PR': 'PR',
+    'PREVENTIVO': 'PR',
+    'PREVENTIVA': 'PR',
+    'CR': 'CR',
+    'CORRECTIVO': 'CR',
+    'CORRECTIVA': 'CR',
+    'I': 'I',
+    'INSPECCION': 'I',
+    'INSPECCIÓN': 'I',
+    'C': 'C',
+    'CAMBIO': 'C',
+}
+
+
+def codigo_tipo_mantenimiento(valor, defecto='PR'):
+    """Normaliza cualquier variante del tipo a PR / CR / I / C."""
+    if not valor:
+        return defecto
+
+    clave = str(valor).strip().upper()
+    return CODIGOS_TIPO_MANTENIMIENTO.get(clave, defecto)
+
+
 # ==========================
 # ROLES
 # ==========================
@@ -18,6 +51,72 @@ class Rol(db.Model):
 
     def to_dict(self):
         return {"id": self.id, "nombre": self.nombre}
+
+
+# ==========================
+# CONSORCIOS
+# ==========================
+class Consorcio(db.Model):
+    __tablename__ = "consorcio"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    nombre = db.Column(
+        db.String(200),
+        nullable=False,
+        unique=True
+    )
+
+    nit = db.Column(db.String(50))
+    direccion = db.Column(db.String(255))
+    ciudad = db.Column(db.String(120))
+    telefono = db.Column(db.String(50))
+    email = db.Column(db.String(150))
+
+    logo_path = db.Column(db.String(500))
+    logo_nombre = db.Column(db.String(255))
+
+    activo = db.Column(db.Boolean, default=True, nullable=False)
+
+    created_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    updated_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota")),
+        onupdate=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "nit": self.nit,
+            "direccion": self.direccion,
+            "ciudad": self.ciudad,
+            "telefono": self.telefono,
+            "email": self.email,
+            "logo_path": self.logo_path,
+            "logo_nombre": self.logo_nombre,
+            "logo_url": (
+                f"/uploads/{self.logo_path}"
+                if self.logo_path
+                else None
+            ),
+            "activo": self.activo,
+            "created_at": (
+                self.created_at.isoformat()
+                if self.created_at
+                else None
+            ),
+            "updated_at": (
+                self.updated_at.isoformat()
+                if self.updated_at
+                else None
+            )
+        }
 
 
 # ==========================
@@ -821,7 +920,7 @@ class VehiculoPlanItem(db.Model):
         restante = self.calcular_restante()
 
         if restante is None:
-            return "ACTIVO"
+            return "PROGRAMADO"
 
         if restante <= 0:
             return "VENCIDO"
@@ -831,7 +930,7 @@ class VehiculoPlanItem(db.Model):
         ):
             return "PENDIENTE"
 
-        return "ACTIVO"
+        return "PROGRAMADO"
 
     # ==========================
     # SERIALIZACIÓN
@@ -1099,7 +1198,7 @@ class Mantenimiento(db.Model):
 
             "km": self.km,
 
-            "tipo": self.tipo,
+            "tipo": codigo_tipo_mantenimiento(self.tipo),
 
             "proveedor": self.proveedor,
 
@@ -1530,7 +1629,7 @@ class MaquinariaPlanItem(db.Model):
         restantes = self.calcular_horas_restantes()
 
         if restantes is None:
-            return "ACTIVO"
+            return "PROGRAMADO"
 
         if restantes <= 0:
             return "VENCIDO"
@@ -1538,7 +1637,7 @@ class MaquinariaPlanItem(db.Model):
         if restantes <= (self.alerta_horas or 0):
             return "PENDIENTE"
 
-        return "ACTIVO"
+        return "PROGRAMADO"
 
     # ==========================
     # SERIALIZACIÓN
@@ -1662,12 +1761,29 @@ class MaquinariaMantenimiento(db.Model):
         lazy='joined'
     )
 
+    # Relación directa con el catálogo (por si el plan fue borrado
+    # o el registro histórico no tiene maquinaria_plan_item_id).
+    plan_item = db.relationship(
+        'PlanItem',
+        foreign_keys=[plan_item_id]
+    )
+
     maquinaria = db.relationship(
         'Maquinaria',
         lazy='joined'
     )
 
     def to_dict(self):
+
+        # El plan puede estar asociado por maquinaria_plan_item
+        # (flujo normal) o directamente por plan_item_id (datos
+        # históricos / importados). Siempre mostramos el catálogo.
+        plan_item = (
+            self.maquinaria_plan_item.plan_item
+            if self.maquinaria_plan_item
+            and self.maquinaria_plan_item.plan_item
+            else self.plan_item
+        )
 
         return {
             "id": self.id,
@@ -1682,7 +1798,7 @@ class MaquinariaMantenimiento(db.Model):
 
             "horas": self.horas,
 
-            "tipo": self.tipo,
+            "tipo": codigo_tipo_mantenimiento(self.tipo),
 
             "proveedor": self.proveedor,
 
@@ -1699,9 +1815,7 @@ class MaquinariaMantenimiento(db.Model):
             "completado": self.completado,
             "horas_programadas": self.horas_programadas,
             "plan_item": (
-                self.maquinaria_plan_item.plan_item.to_dict()
-                if self.maquinaria_plan_item and self.maquinaria_plan_item.plan_item
-                else None
+                plan_item.to_dict() if plan_item else None
             ),
             "maquinaria": (
                 {
@@ -2640,6 +2754,13 @@ class Inspeccion(db.Model):
         nullable=False
     )
 
+    consorcio_id = db.Column(
+        db.Integer,
+        db.ForeignKey("consorcio.id"),
+        nullable=True,
+        index=True
+    )
+
     usuario_id = db.Column(
         db.Integer,
         db.ForeignKey("usuarios.id"),
@@ -2790,6 +2911,11 @@ class Inspeccion(db.Model):
         back_populates="inspecciones_preoperacionales"
     )
 
+    consorcio = db.relationship(
+        "Consorcio",
+        backref="inspecciones"
+    )
+
     # =====================================================
     # SERIALIZACIÓN
     # =====================================================
@@ -2803,6 +2929,23 @@ class Inspeccion(db.Model):
             "origen": self.origen,
 
             "plantilla_id": self.plantilla_id,
+
+            "consorcio_id": self.consorcio_id,
+            "consorcio": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_nombre": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_logo": (
+                self.consorcio.logo_path
+                if self.consorcio
+                else None
+            ),
 
             "estado": self.estado,
 
@@ -3656,4 +3799,380 @@ class ControlDiario(db.Model):
                 if self.updated_at
                 else None
             )
+        }
+
+
+# =====================================================
+# TANQUEOS / COMBUSTIBLE
+# =====================================================
+class Tanqueo(db.Model):
+    """
+    Registro de combustible reportado por un operador.
+
+    Un tanqueo pertenece siempre a un activo:
+    - vehiculo_id  -> se mide en KM
+    - maquinaria_id -> se mide en HORAS
+
+    La lectura (km_actual / horometro_actual) capturada en cada
+    tanqueo permite calcular rendimiento real:
+        distancia u horas entre tanqueos / galones del tanqueo siguiente
+    """
+
+    __tablename__ = "tanqueos"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    # ========================================================
+    # FECHA Y USUARIO QUE REPORTA
+    # ========================================================
+    fecha = db.Column(
+        db.Date,
+        nullable=False,
+        index=True
+    )
+
+    usuario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=False,
+        index=True
+    )
+
+    # ========================================================
+    # ACTIVO (SOLO UNO DE LOS DOS DEBE EXISTIR)
+    # ========================================================
+    vehiculo_id = db.Column(
+        db.Integer,
+        db.ForeignKey("vehiculos.id"),
+        nullable=True,
+        index=True
+    )
+
+    maquinaria_id = db.Column(
+        db.Integer,
+        db.ForeignKey("maquinaria.id"),
+        nullable=True,
+        index=True
+    )
+
+    consorcio_id = db.Column(
+        db.Integer,
+        db.ForeignKey("consorcio.id"),
+        nullable=True,
+        index=True
+    )
+
+    # ========================================================
+    # COMBUSTIBLE
+    # ========================================================
+    tipo_combustible = db.Column(
+        db.String(30),
+        default="DIESEL"
+    )
+
+    galones = db.Column(
+        db.Numeric(10, 2),
+        nullable=False
+    )
+
+    precio_galon = db.Column(
+        db.Numeric(10, 2),
+        nullable=True
+    )
+
+    valor_total = db.Column(
+        db.Numeric(12, 2),
+        nullable=True
+    )
+
+    estacion = db.Column(db.String(150))
+    numero_factura = db.Column(db.String(50))
+
+    # ========================================================
+    # LECTURA DEL ACTIVO AL MOMENTO DE TANQUEAR
+    # ========================================================
+    km_actual = db.Column(db.Numeric(12, 2))
+    horometro_actual = db.Column(db.Numeric(12, 2))
+
+    # ========================================================
+    # SOPORTE / IMAGEN
+    # ========================================================
+    archivo_path = db.Column(
+        db.String(500),
+        nullable=False
+    )
+
+    archivo_nombre = db.Column(
+        db.String(255),
+        nullable=False
+    )
+
+    archivo_tipo = db.Column(db.String(50))
+
+    # ========================================================
+    # CONTROL
+    # ========================================================
+    estado = db.Column(
+        db.String(20),
+        nullable=False,
+        default="REGISTRADO",
+        index=True
+    )
+
+    observaciones = db.Column(db.Text)
+
+    validado_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id"),
+        nullable=True
+    )
+
+    validado_at = db.Column(db.DateTime)
+    observacion_validacion = db.Column(db.Text)
+
+    created_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(
+            ZoneInfo("America/Bogota")
+        ),
+        nullable=False
+    )
+
+    updated_at = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(
+            ZoneInfo("America/Bogota")
+        ),
+        onupdate=lambda: datetime.now(
+            ZoneInfo("America/Bogota")
+        )
+    )
+
+    # ========================================================
+    # RELACIONES
+    # ========================================================
+    usuario = db.relationship(
+        "Usuario",
+        foreign_keys=[usuario_id],
+        backref="tanqueos_reportados"
+    )
+
+    vehiculo = db.relationship(
+        "Vehiculo",
+        backref="tanqueos"
+    )
+
+    maquinaria = db.relationship(
+        "Maquinaria",
+        backref="tanqueos"
+    )
+
+    consorcio = db.relationship(
+        "Consorcio",
+        backref="tanqueos"
+    )
+
+    validador = db.relationship(
+        "Usuario",
+        foreign_keys=[validado_por]
+    )
+
+    # ========================================================
+    # SERIALIZACIÓN
+    # ========================================================
+    def to_dict(self):
+
+        if self.vehiculo:
+            tipo_activo = "VEHICULO"
+            activo_id = self.vehiculo.id
+            activo_nombre = self.vehiculo.placa
+            unidad = "KM"
+            lectura = self.km_actual
+
+        elif self.maquinaria:
+            tipo_activo = "MAQUINARIA"
+            activo_id = self.maquinaria.id
+            activo_nombre = self.maquinaria.codigo
+            unidad = "HORAS"
+            lectura = self.horometro_actual
+
+        else:
+            tipo_activo = None
+            activo_id = None
+            activo_nombre = None
+            unidad = None
+            lectura = None
+
+        return {
+            "id": self.id,
+
+            "fecha": (
+                self.fecha.isoformat()
+                if self.fecha
+                else None
+            ),
+
+            "usuario_id": self.usuario_id,
+            "usuario": (
+                self.usuario.nombre
+                if self.usuario
+                else None
+            ),
+
+            "vehiculo_id": self.vehiculo_id,
+            "maquinaria_id": self.maquinaria_id,
+
+            "consorcio_id": self.consorcio_id,
+            "consorcio": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_nombre": (
+                self.consorcio.nombre
+                if self.consorcio
+                else None
+            ),
+            "consorcio_logo": (
+                self.consorcio.logo_path
+                if self.consorcio
+                else None
+            ),
+
+            "tipo_activo": tipo_activo,
+            "activo_id": activo_id,
+            "activo_nombre": activo_nombre,
+            "unidad": unidad,
+            "lectura": (
+                float(lectura)
+                if lectura is not None
+                else None
+            ),
+
+            "tipo_combustible": self.tipo_combustible,
+            "galones": (
+                float(self.galones)
+                if self.galones is not None
+                else None
+            ),
+            "precio_galon": (
+                float(self.precio_galon)
+                if self.precio_galon is not None
+                else None
+            ),
+            "valor_total": (
+                float(self.valor_total)
+                if self.valor_total is not None
+                else None
+            ),
+
+            "estacion": self.estacion,
+            "numero_factura": self.numero_factura,
+
+            "km_actual": (
+                float(self.km_actual)
+                if self.km_actual is not None
+                else None
+            ),
+            "horometro_actual": (
+                float(self.horometro_actual)
+                if self.horometro_actual is not None
+                else None
+            ),
+
+            "archivo_path": self.archivo_path,
+            "archivo_nombre": self.archivo_nombre,
+            "archivo_tipo": self.archivo_tipo,
+            "archivo_url": (
+                f"/uploads/{self.archivo_path}"
+                if self.archivo_path
+                else None
+            ),
+
+            "estado": self.estado,
+            "observaciones": self.observaciones,
+
+            "validado_por": self.validado_por,
+            "validador": (
+                self.validador.nombre
+                if self.validador
+                else None
+            ),
+            "validado_at": (
+                self.validado_at.isoformat()
+                if self.validado_at
+                else None
+            ),
+            "observacion_validacion":
+                self.observacion_validacion,
+
+            "created_at": (
+                self.created_at.isoformat()
+                if self.created_at
+                else None
+            ),
+            "updated_at": (
+                self.updated_at.isoformat()
+                if self.updated_at
+                else None
+            )
+        }
+
+# ==========================
+# AUDITORIA / MOVIMIENTOS
+# ==========================
+class AuditoriaMovimiento(db.Model):
+    __tablename__ = 'auditoria_movimientos'
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    fecha = db.Column(
+        db.DateTime,
+        nullable=False,
+        index=True,
+        default=lambda: datetime.now(ZoneInfo("America/Bogota"))
+    )
+
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=True, index=True)
+    usuario_nombre = db.Column(db.String(150))
+    usuario_username = db.Column(db.String(80))
+    rol = db.Column(db.String(80))
+
+    accion = db.Column(db.String(30), nullable=False, index=True)
+    modulo = db.Column(db.String(80), index=True)
+    entidad = db.Column(db.String(80), index=True)
+    entidad_id = db.Column(db.String(80))
+
+    descripcion = db.Column(db.Text)
+    datos_antes = db.Column(db.Text)
+    datos_despues = db.Column(db.Text)
+
+    ip = db.Column(db.String(64))
+    endpoint = db.Column(db.String(255))
+    metodo = db.Column(db.String(10))
+    ruta = db.Column(db.String(255))
+    status_code = db.Column(db.Integer)
+
+    usuario = db.relationship('Usuario', lazy='joined')
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'fecha': self.fecha.isoformat() if self.fecha else None,
+            'usuario_id': self.usuario_id,
+            'usuario_nombre': self.usuario_nombre,
+            'usuario_username': self.usuario_username,
+            'rol': self.rol,
+            'accion': self.accion,
+            'modulo': self.modulo,
+            'entidad': self.entidad,
+            'entidad_id': self.entidad_id,
+            'descripcion': self.descripcion,
+            'datos_antes': self.datos_antes,
+            'datos_despues': self.datos_despues,
+            'ip': self.ip,
+            'endpoint': self.endpoint,
+            'metodo': self.metodo,
+            'ruta': self.ruta,
+            'status_code': self.status_code,
         }

@@ -24,6 +24,7 @@ from models import (
     InspeccionAnomalia,
     AnomaliaFoto,
     MaquinariaHoras,
+    Consorcio,
 )
 from services.alertas_service import crear_alerta
 from datetime import datetime
@@ -282,8 +283,10 @@ class InspeccionService:
             Inspeccion.query.options(
                 joinedload(Inspeccion.usuario),
                 joinedload(Inspeccion.vehiculo),
+                joinedload(Inspeccion.consorcio),
                 joinedload(Inspeccion.maquinaria),
                 joinedload(Inspeccion.plantilla),
+                joinedload(Inspeccion.consorcio),
                 joinedload(Inspeccion.respuestas).joinedload(InspeccionRespuesta.item),
                 joinedload(Inspeccion.respuestas).joinedload(InspeccionRespuesta.fotos),
             )
@@ -295,6 +298,52 @@ class InspeccionService:
             raise Exception("La inspección no existe.")
 
         return inspeccion
+
+    # =====================================================
+    # DATOS DEL CONSORCIO PARA CABECERAS
+    # =====================================================
+
+    @staticmethod
+    def obtener_datos_consorcio(consorcio):
+
+        if not consorcio:
+            return None
+
+        return {
+            "id": consorcio.id,
+            "nombre": consorcio.nombre,
+            "nit": consorcio.nit,
+            "direccion": consorcio.direccion,
+            "ciudad": consorcio.ciudad,
+            "telefono": consorcio.telefono,
+            "email": consorcio.email,
+            "logo_path": consorcio.logo_path,
+            "logo_nombre": consorcio.logo_nombre,
+        }
+
+    @staticmethod
+    def ruta_logo_consorcio(consorcio):
+
+        if not consorcio or not consorcio.logo_path:
+            return None
+
+        ruta = str(consorcio.logo_path).replace("\\", "/").lstrip("/")
+
+        candidatos = [
+            ruta,
+            os.path.join("uploads", ruta),
+            os.path.join("static", ruta),
+            os.path.join("static", "uploads", ruta),
+        ]
+
+        if ruta.startswith("uploads/"):
+            candidatos.insert(0, ruta)
+
+        for candidato in candidatos:
+            if os.path.exists(candidato):
+                return candidato
+
+        return None
 
     # =====================================================
     # LISTAR PLANTILLAS
@@ -654,7 +703,24 @@ class InspeccionService:
     # =====================================================
 
     @staticmethod
-    def iniciar_inspeccion(usuario_id):
+    def iniciar_inspeccion(usuario_id, consorcio_id=None):
+
+        consorcio = None
+
+        if consorcio_id is not None and str(consorcio_id).strip() != "":
+            try:
+                consorcio_id = int(consorcio_id)
+            except (TypeError, ValueError):
+                raise Exception(
+                    "El consorcio seleccionado no es válido."
+                )
+
+            consorcio = Consorcio.query.get(consorcio_id)
+
+            if not consorcio:
+                raise Exception(
+                    "El consorcio seleccionado no existe."
+                )
 
         # Obtener el activo asignado
         activo = InspeccionService.obtener_activo_operador(usuario_id)
@@ -668,6 +734,10 @@ class InspeccionService:
         inspeccion = InspeccionService.existe_inspeccion_hoy(usuario_id, plantilla.id)
 
         if inspeccion:
+            if consorcio and not inspeccion.consorcio_id:
+                inspeccion.consorcio_id = consorcio.id
+                db.session.commit()
+
             return inspeccion
 
         inspeccion = Inspeccion(
@@ -675,6 +745,7 @@ class InspeccionService:
             usuario_id=usuario_id,
             vehiculo_id=activo["id"] if activo["tipo"] == "VEHICULO" else None,
             maquinaria_id=activo["id"] if activo["tipo"] == "MAQUINARIA" else None,
+            consorcio_id=consorcio.id if consorcio else None,
             hora_inicio=InspeccionService.obtener_fecha_actual(),
             estado="EN_PROCESO",
         )
@@ -1082,30 +1153,34 @@ class InspeccionService:
             if data.get("foto"):
                 inspeccion.foto_contador_final = data["foto"]
 
-            # =================================================
-            # ACTUALIZAR HORÓMETRO DE LA MAQUINARIA
-            # =================================================
-
+            # MAQUINARIA: conservar el comportamiento actual
             if (
                 tipo_medicion == "HOROMETRO"
                 and inspeccion.maquinaria_id is not None
             ):
-
-                maquinaria = Maquinaria.query.get(
-                    inspeccion.maquinaria_id
-                )
+                maquinaria = Maquinaria.query.get(inspeccion.maquinaria_id)
 
                 if maquinaria:
-
                     maquinaria.horometro_actual = lectura
 
                     registro_horas = MaquinariaHoras(
                         maquinaria_id=maquinaria.id,
                         horas=lectura,
-                        origen="PREOPERACIONAL"
+                        origen="PREOPERACIONAL",
                     )
 
                     db.session.add(registro_horas)
+
+            # VEHÍCULO O TRACTOMULA: actualizar kilometraje
+            elif (
+                tipo_medicion == "KILOMETRAJE"
+                and inspeccion.vehiculo_id is not None
+            ):
+                vehiculo = Vehiculo.query.get(inspeccion.vehiculo_id)
+
+                if vehiculo:
+                    vehiculo.km_actual = lectura
+
 
         # =====================================================
         # GUARDAR FIRMA DEL OPERADOR
@@ -1470,6 +1545,7 @@ class InspeccionService:
         consulta = Inspeccion.query.options(
             joinedload(Inspeccion.usuario),
             joinedload(Inspeccion.vehiculo),
+            joinedload(Inspeccion.consorcio),
             joinedload(Inspeccion.maquinaria),
             joinedload(Inspeccion.plantilla),
             joinedload(Inspeccion.anomalias),
@@ -1501,6 +1577,7 @@ class InspeccionService:
             Inspeccion.query.options(
                 joinedload(Inspeccion.usuario),
                 joinedload(Inspeccion.vehiculo),
+                joinedload(Inspeccion.consorcio),
                 joinedload(Inspeccion.maquinaria),
                 joinedload(Inspeccion.plantilla)
                 .joinedload(InspeccionPlantilla.categorias)
@@ -1670,6 +1747,27 @@ class InspeccionService:
                 )
                 db.session.add(anomalia)
                 db.session.flush()
+
+                # Crear alerta únicamente para anomalías nuevas.
+                # Se conserva la transacción de la sincronización.
+                crear_alerta(
+                    tipo="ANOMALIA",
+                    categoria="INSPECCION",
+                    titulo=anomalia.titulo,
+                    mensaje=anomalia.descripcion or anomalia.titulo,
+                    prioridad=anomalia.prioridad,
+                    origen="MOVIL",
+                    vehiculo_id=inspeccion.vehiculo_id,
+                    maquinaria_id=inspeccion.maquinaria_id,
+                    usuario_id=usuario_id,
+                    metadata={
+                        "anomalia_id": anomalia.id,
+                        "inspeccion_id": inspeccion.id,
+                        "uuid_anomalia": uuid_anomalia,
+                        "uuid_inspeccion": uuid_inspeccion,
+                    },
+                    confirmar_transaccion=False,
+                )
 
             # Calcular hashes de fotografías ya guardadas.
             hashes_existentes = set()
@@ -3121,9 +3219,21 @@ class InspeccionService:
         # HEADER
         # =========================================================
 
-        logo_path = buscar_archivo(
-            "static/intellifeet.png"
+        datos_consorcio = InspeccionService.obtener_datos_consorcio(
+            inspeccion.consorcio
         )
+
+        logo_path = None
+
+        if datos_consorcio and datos_consorcio.get("logo_path"):
+            logo_path = buscar_archivo(
+                datos_consorcio["logo_path"]
+            )
+
+        if not logo_path:
+            logo_path = buscar_archivo(
+                "static/intellifeet.png"
+            )
 
         logo = None
 
@@ -3141,14 +3251,47 @@ class InspeccionService:
             except Exception:
                 logo = None
 
+        nombre_entidad = (
+            datos_consorcio.get("nombre")
+            if datos_consorcio and datos_consorcio.get("nombre")
+            else "IntelliFeet"
+        )
+
+        lineas_entidad = []
+
+        if datos_consorcio:
+            if datos_consorcio.get("nit"):
+                lineas_entidad.append(
+                    f"NIT: {datos_consorcio['nit']}"
+                )
+            if datos_consorcio.get("direccion"):
+                lineas_entidad.append(
+                    datos_consorcio["direccion"]
+                )
+            if datos_consorcio.get("ciudad"):
+                lineas_entidad.append(
+                    datos_consorcio["ciudad"]
+                )
+            if datos_consorcio.get("telefono"):
+                lineas_entidad.append(
+                    f"Tel: {datos_consorcio['telefono']}"
+                )
+            if datos_consorcio.get("email"):
+                lineas_entidad.append(
+                    datos_consorcio["email"]
+                )
+
         encabezado_texto = [
+            Paragraph(nombre_entidad, subtitulo),
             Paragraph(
                 "FORMATO DE INSPECCIÓN<br/>PREOPERACIONAL",
                 titulo
             ),
-            Spacer(1, 2 * mm),
+            Spacer(1, 1.5 * mm),
             Paragraph(
-                "Registro de control operacional del activo",
+                " · ".join(lineas_entidad)
+                if lineas_entidad
+                else "Registro de control operacional del activo",
                 pequeño
             )
         ]
@@ -3171,7 +3314,7 @@ class InspeccionService:
             header = Table(
                 [[
                     Paragraph(
-                        "<b>IntelliFeet</b>",
+                        f"<b>{nombre_entidad}</b>",
                         titulo
                     ),
                     encabezado_texto
@@ -4773,6 +4916,7 @@ class InspeccionService:
         consulta = Inspeccion.query.options(
             joinedload(Inspeccion.usuario),
             joinedload(Inspeccion.vehiculo),
+            joinedload(Inspeccion.consorcio),
             joinedload(Inspeccion.maquinaria),
             joinedload(Inspeccion.anomalias),
         ).filter(
@@ -5032,7 +5176,40 @@ class InspeccionService:
         # ENCABEZADO
         # =========================================================
 
-        logo = "static/intellifeet.png"
+        consorcio_reporte = (
+            inspecciones[0].consorcio
+            if inspecciones
+            else None
+        )
+
+        datos_consorcio = InspeccionService.obtener_datos_consorcio(
+            consorcio_reporte
+        )
+
+        logo = (
+            InspeccionService.ruta_logo_consorcio(consorcio_reporte)
+            or "static/intellifeet.png"
+        )
+
+        nombre_entidad = (
+            datos_consorcio.get("nombre")
+            if datos_consorcio and datos_consorcio.get("nombre")
+            else "IntelliFeet"
+        )
+
+        lineas_consorcio = []
+
+        if datos_consorcio:
+            if datos_consorcio.get("nit"):
+                lineas_consorcio.append(f"NIT: {datos_consorcio['nit']}")
+            if datos_consorcio.get("direccion"):
+                lineas_consorcio.append(datos_consorcio["direccion"])
+            if datos_consorcio.get("ciudad"):
+                lineas_consorcio.append(datos_consorcio["ciudad"])
+            if datos_consorcio.get("telefono"):
+                lineas_consorcio.append(f"Tel: {datos_consorcio['telefono']}")
+            if datos_consorcio.get("email"):
+                lineas_consorcio.append(datos_consorcio["email"])
 
         if os.path.exists(logo):
 
@@ -5045,6 +5222,7 @@ class InspeccionService:
             img.hAlign = "LEFT"
 
             encabezado_texto = [
+                Paragraph(nombre_entidad, subtitulo),
                 Paragraph(
                     "REPORTE DE INSPECCIONES<br/>PREOPERACIONALES",
                     titulo
@@ -5054,7 +5232,9 @@ class InspeccionService:
                     subtitulo
                 ),
                 Paragraph(
-                    "Sistema de Gestión Operacional · IntelliFeet",
+                    " · ".join(lineas_consorcio)
+                    if lineas_consorcio
+                    else "Sistema de Gestión Operacional · IntelliFeet",
                     subtitulo
                 ),
             ]
@@ -5067,6 +5247,7 @@ class InspeccionService:
         else:
 
             encabezado_texto = [
+                Paragraph(nombre_entidad, subtitulo),
                 Paragraph(
                     "REPORTE DE INSPECCIONES PREOPERACIONALES",
                     titulo
@@ -5076,7 +5257,9 @@ class InspeccionService:
                     subtitulo
                 ),
                 Paragraph(
-                    "Sistema de Gestión Operacional · IntelliFeet",
+                    " · ".join(lineas_consorcio)
+                    if lineas_consorcio
+                    else "Sistema de Gestión Operacional · IntelliFeet",
                     subtitulo
                 ),
             ]
@@ -5831,6 +6014,7 @@ class InspeccionService:
         consulta = Inspeccion.query.options(
             joinedload(Inspeccion.usuario),
             joinedload(Inspeccion.vehiculo),
+            joinedload(Inspeccion.consorcio),
             joinedload(Inspeccion.maquinaria),
 
             joinedload(Inspeccion.anomalias),
@@ -5957,7 +6141,16 @@ class InspeccionService:
         # LOGO
         # =========================================================
 
-        logo = "static/intellifeet.png"
+        datos_consorcio = InspeccionService.obtener_datos_consorcio(
+            inspecciones[0].consorcio
+        )
+
+        logo = (
+            InspeccionService.ruta_logo_consorcio(
+                inspecciones[0].consorcio
+            )
+            or "static/intellifeet.png"
+        )
 
         if os.path.exists(logo):
 
@@ -5972,6 +6165,26 @@ class InspeccionService:
         else:
 
             img = ""
+
+        nombre_entidad = (
+            datos_consorcio.get("nombre")
+            if datos_consorcio and datos_consorcio.get("nombre")
+            else "IntelliFeet"
+        )
+
+        lineas_consorcio = []
+
+        if datos_consorcio:
+            if datos_consorcio.get("nit"):
+                lineas_consorcio.append(f"NIT: {datos_consorcio['nit']}")
+            if datos_consorcio.get("direccion"):
+                lineas_consorcio.append(datos_consorcio["direccion"])
+            if datos_consorcio.get("ciudad"):
+                lineas_consorcio.append(datos_consorcio["ciudad"])
+            if datos_consorcio.get("telefono"):
+                lineas_consorcio.append(f"Tel: {datos_consorcio['telefono']}")
+            if datos_consorcio.get("email"):
+                lineas_consorcio.append(datos_consorcio["email"])
 
         # =========================================================
         # OBTENER TODOS LOS ÍTEMS Y RESPUESTAS
@@ -6131,8 +6344,14 @@ class InspeccionService:
                         img,
 
                         Paragraph(
+                            f"<b>{nombre_entidad}</b><br/>"
                             "<b>INSPECCIÓN PRE-OPERACIONAL</b><br/>"
-                            f"<b>VEHÍCULO: {nombre_vehiculo}</b>",
+                            f"<b>VEHÍCULO: {nombre_vehiculo}</b>"
+                            + (
+                                "<br/>" + " · ".join(lineas_consorcio)
+                                if lineas_consorcio
+                                else ""
+                            ),
                             estilo_header,
                         ),
 
@@ -7007,6 +7226,7 @@ class InspeccionService:
             joinedload(Inspeccion.usuario),
 
             joinedload(Inspeccion.vehiculo),
+            joinedload(Inspeccion.consorcio),
 
             joinedload(Inspeccion.maquinaria),
 
@@ -7294,7 +7514,16 @@ class InspeccionService:
         # LOGO
         # =========================================================
 
-        logo = "static/intellifeet.png"
+        datos_consorcio = InspeccionService.obtener_datos_consorcio(
+            inspecciones[0].consorcio
+        )
+
+        logo = (
+            InspeccionService.ruta_logo_consorcio(
+                inspecciones[0].consorcio
+            )
+            or "static/intellifeet.png"
+        )
 
         if os.path.exists(logo):
 
@@ -7309,6 +7538,26 @@ class InspeccionService:
         else:
 
             img = ""
+
+        nombre_entidad = (
+            datos_consorcio.get("nombre")
+            if datos_consorcio and datos_consorcio.get("nombre")
+            else "IntelliFeet"
+        )
+
+        lineas_consorcio = []
+
+        if datos_consorcio:
+            if datos_consorcio.get("nit"):
+                lineas_consorcio.append(f"NIT: {datos_consorcio['nit']}")
+            if datos_consorcio.get("direccion"):
+                lineas_consorcio.append(datos_consorcio["direccion"])
+            if datos_consorcio.get("ciudad"):
+                lineas_consorcio.append(datos_consorcio["ciudad"])
+            if datos_consorcio.get("telefono"):
+                lineas_consorcio.append(f"Tel: {datos_consorcio['telefono']}")
+            if datos_consorcio.get("email"):
+                lineas_consorcio.append(datos_consorcio["email"])
 
         # =========================================================
         # OBTENER TODOS LOS ÍTEMS
@@ -7467,9 +7716,15 @@ class InspeccionService:
 
                 Paragraph(
 
+                    f"<b>{nombre_entidad}</b><br/>"
                     "<b>INSPECCIÓN PRE-OPERACIONAL</b><br/>"
                     f"<b>{titulo_activo}: "
-                    f"{nombre_activo}</b>",
+                    f"{nombre_activo}</b>"
+                    + (
+                        "<br/>" + " · ".join(lineas_consorcio)
+                        if lineas_consorcio
+                        else ""
+                    ),
 
                     estilo_header,
 
@@ -9342,7 +9597,22 @@ class InspeccionService:
                 celda.fill = fill_azul_oscuro
                 celda.border = border_seccion
 
-        ruta_logo = "static/intellifeet.png"
+        datos_consorcio = InspeccionService.obtener_datos_consorcio(
+            inspecciones[0].consorcio
+        )
+
+        nombre_entidad = (
+            datos_consorcio.get("nombre")
+            if datos_consorcio and datos_consorcio.get("nombre")
+            else "INTELLIFEET"
+        )
+
+        ruta_logo = (
+            InspeccionService.ruta_logo_consorcio(
+                inspecciones[0].consorcio
+            )
+            or "static/intellifeet.png"
+        )
 
         if os.path.exists(ruta_logo):
 
@@ -9368,7 +9638,7 @@ class InspeccionService:
         ws.merge_cells("C1:G2")
 
         ws["C1"] = (
-            "INTELLIFEET\n"
+            f"{nombre_entidad}\n"
             "GESTIÓN DE SEGURIDAD OPERACIONAL"
         )
 
@@ -9407,13 +9677,41 @@ class InspeccionService:
         # INFORMACIÓN DOCUMENTAL
         # =========================================================
 
+        nit_consorcio = (
+            datos_consorcio.get("nit")
+            if datos_consorcio and datos_consorcio.get("nit")
+            else "N/A"
+        )
+
+        direccion_consorcio = (
+            datos_consorcio.get("direccion")
+            if datos_consorcio and datos_consorcio.get("direccion")
+            else "N/A"
+        )
+
+        contacto_consorcio = []
+
+        if datos_consorcio:
+            if datos_consorcio.get("telefono"):
+                contacto_consorcio.append(
+                    f"Tel: {datos_consorcio['telefono']}"
+                )
+            if datos_consorcio.get("email"):
+                contacto_consorcio.append(
+                    datos_consorcio["email"]
+                )
+
         documentos = [
             ("H1:I1", "VERSIÓN", "001"),
             ("J1:L1", "CÓDIGO", "PRE-R-001"),
             ("H2:I2", "PERIODO", f"{mes:02d}/{anio}"),
-            ("J2:L2", "SISTEMA", "INTELLIFEET"),
-            ("H3:I4", "TIPO", "PREOPERACIONAL"),
-            ("J3:L4", "GENERADO", "REPORTE"),
+            ("J2:L2", "NIT", nit_consorcio),
+            ("H3:I4", "DIRECCIÓN", direccion_consorcio),
+            (
+                "J3:L4",
+                "CONTACTO",
+                " · ".join(contacto_consorcio) or "N/A"
+            ),
         ]
 
         for rango, etiqueta, valor in documentos:

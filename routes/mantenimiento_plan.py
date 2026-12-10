@@ -4,7 +4,8 @@ from models import (
     Vehiculo,
     VehiculoPlanItem,
     PlanItem,
-    Mantenimiento
+    Mantenimiento,
+    codigo_tipo_mantenimiento
 )
 
 from datetime import date
@@ -240,3 +241,103 @@ def get_plan_items():
         i.to_dict()
         for i in items
     ])
+
+# =========================================
+@mantenimiento_plan_bp.route(
+    '/plan/<int:id>',
+    methods=['PUT']
+)
+def actualizar_plan(id):
+
+    vpi = VehiculoPlanItem.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+
+    es_correctivo = (
+        vpi.plan_item
+        and codigo_tipo_mantenimiento(
+            vpi.plan_item.tipo_mantenimiento
+        ) == 'CR'
+    )
+
+    if not es_correctivo:
+
+        tipo_control = data.get(
+            'tipo_control',
+            vpi.tipo_control
+        )
+
+        if tipo_control not in ('KM', 'DIAS'):
+            return jsonify({
+                "error": "tipo_control inválido"
+            }), 400
+
+        try:
+            frecuencia_valor = int(
+                data.get(
+                    'frecuencia_valor',
+                    vpi.frecuencia_valor or 0
+                ) or 0
+            )
+
+            alerta_valor = int(
+                data.get(
+                    'alerta_valor',
+                    vpi.alerta_valor or 0
+                ) or 0
+            )
+
+        except (TypeError, ValueError):
+            return jsonify({
+                "error": "Los valores de frecuencia y alerta deben ser numéricos"
+            }), 400
+
+        if frecuencia_valor <= 0:
+            return jsonify({
+                "error": "La frecuencia debe ser mayor a cero"
+            }), 400
+
+        if alerta_valor < 0:
+            return jsonify({
+                "error": "La alerta no puede ser negativa"
+            }), 400
+
+        vpi.tipo_control = tipo_control
+        vpi.frecuencia_valor = frecuencia_valor
+        vpi.alerta_valor = alerta_valor
+
+    else:
+        if 'tipo_control' in data:
+            vpi.tipo_control = data.get('tipo_control') or 'KM'
+
+        if 'frecuencia_valor' in data:
+            vpi.frecuencia_valor = data.get('frecuencia_valor')
+
+        if 'alerta_valor' in data:
+            vpi.alerta_valor = data.get('alerta_valor')
+
+    db.session.commit()
+
+    return jsonify(vpi.to_dict()), 200
+
+
+# =========================================
+# 📌 7. ELIMINAR PLAN VEHÍCULO
+# =========================================
+@mantenimiento_plan_bp.route(
+    '/plan/<int:id>',
+    methods=['DELETE']
+)
+def eliminar_plan(id):
+
+    vpi = VehiculoPlanItem.query.get_or_404(id)
+
+    # Se conserva el histórico de mantenimientos: el plan se
+    # desactiva y deja de aparecer en la programación.
+    vpi.activo = False
+
+    db.session.commit()
+
+    return jsonify({
+        "message": "Plan de mantenimiento eliminado correctamente"
+    }), 200
