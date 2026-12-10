@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from models import Maquinaria
+from models import Maquinaria, Alerta
 from extensions import db
 import os
 import uuid
@@ -405,6 +405,44 @@ def eliminar(id):
     return jsonify({
         "message":
             "Maquinaria desactivada"
+    })
+
+
+# ============================================================
+# CONGELAR / REACTIVAR SISTEMA
+# ============================================================
+
+@maquinaria_bp.route('/<int:id>/sistema', methods=['PUT'])
+def cambiar_sistema(id):
+
+    m = Maquinaria.query.get_or_404(id)
+
+    data = request.get_json(silent=True) or {}
+    habilitado = data.get('habilitado')
+
+    if habilitado is None:
+        habilitado = not bool(m.sistema_activo)
+
+    m.sistema_activo = bool(habilitado)
+
+    if not m.sistema_activo:
+        Alerta.query.filter_by(
+            maquinaria_id=m.id,
+            estado='ACTIVA'
+        ).update(
+            {Alerta.estado: 'RESUELTA'},
+            synchronize_session=False
+        )
+
+    db.session.commit()
+
+    return jsonify({
+        "message": (
+            "Sistema de la maquinaria reactivado"
+            if m.sistema_activo
+            else "Sistema de la maquinaria congelado"
+        ),
+        "maquinaria": m.to_dict()
     })
 
 

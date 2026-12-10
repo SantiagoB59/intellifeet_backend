@@ -4,7 +4,8 @@ from models import (
     VehiculoDocumento,
     DocumentoTipo,
     TipoVehiculo,
-    VehiculoCampoValor, TipoVehiculoCampo, 
+    VehiculoCampoValor, TipoVehiculoCampo,
+    Alerta,
 )
 from models import VehiculoUbicacionActual
 # from services.satrack_service import sincronizar_satrack
@@ -565,6 +566,44 @@ def eliminar(placa):
     db.session.commit()
 
     return jsonify({"message": "Vehículo desactivado correctamente"})
+
+
+# ==========================
+# CONGELAR / REACTIVAR SISTEMA
+# ==========================
+@vehiculos_bp.route('/<placa>/sistema', methods=['PUT'])
+def cambiar_sistema(placa):
+    v = Vehiculo.query.filter_by(placa=placa).first_or_404()
+
+    data = request.get_json(silent=True) or {}
+    habilitado = data.get('habilitado')
+
+    if habilitado is None:
+        habilitado = not bool(v.sistema_activo)
+
+    v.sistema_activo = bool(habilitado)
+
+    if not v.sistema_activo:
+        Alerta.query.filter_by(
+            vehiculo_id=v.id,
+            estado='ACTIVA'
+        ).update(
+            {Alerta.estado: 'RESUELTA'},
+            synchronize_session=False
+        )
+
+    db.session.commit()
+
+    return jsonify({
+        "message": (
+            "Sistema del vehículo reactivado"
+            if v.sistema_activo
+            else "Sistema del vehículo congelado"
+        ),
+        "vehiculo": v.to_dict()
+    })
+
+
 # ==========================
 # STATS
 # ==========================

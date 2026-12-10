@@ -9,7 +9,8 @@ def generar_verificacion_kilometraje():
     hoy = date.today()
 
     vehiculos = Vehiculo.query.filter_by(
-        activo=True
+        activo=True,
+        sistema_activo=True
     ).all()
 
     creados = 0

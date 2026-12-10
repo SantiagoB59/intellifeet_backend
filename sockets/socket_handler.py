@@ -168,7 +168,9 @@ def worker(app):
                 # =====================================
                 # 🚗 CARGAR VEHÍCULOS UNA SOLA VEZ
                 # =====================================
-                vehiculos = Vehiculo.query.all()
+                vehiculos = Vehiculo.query.filter_by(
+                    sistema_activo=True
+                ).all()
 
                 vehiculos_map = {
                     v.gps_id: v

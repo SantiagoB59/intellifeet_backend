@@ -109,3 +109,24 @@ def asegurar_esquema_consorcio():
                 # Algunos motores (SQLite) no permiten agregar
                 # restricciones después de crear la tabla.
                 pass
+
+    # --------------------------------------------------------
+    # CONGELAMIENTO DEL SISTEMA POR ACTIVO
+    # --------------------------------------------------------
+
+    inspector = inspect(engine)
+
+    for tabla in ("vehiculos", "maquinaria"):
+
+        if tabla not in inspector.get_table_names():
+            continue
+
+        columnas = _columnas(inspector, tabla)
+
+        if "sistema_activo" not in columnas:
+            with engine.begin() as conexion:
+                conexion.execute(text(
+                    f"ALTER TABLE {tabla} "
+                    "ADD COLUMN sistema_activo "
+                    "TINYINT(1) NOT NULL DEFAULT 1"
+                ))

@@ -31,6 +31,10 @@ from zoneinfo import ZoneInfo
 datetime.now(ZoneInfo("America/Bogota"))
 
 
+def sistema_activo(activo):
+    return activo is None or bool(activo)
+
+
 # =========================================================
 # CREAR ALERTA
 # =========================================================
@@ -509,7 +513,8 @@ def generar_alertas_campos_dinamicos():
         )
         .filter(
             TipoVehiculoCampo.tipo_dato == 'date',
-            Vehiculo.activo == True
+            Vehiculo.activo == True,
+            Vehiculo.sistema_activo == True
         )
         .all()
     )
@@ -538,6 +543,9 @@ def generar_alertas_campos_dinamicos():
         )
 
         if not vehiculo:
+            continue
+
+        if not sistema_activo(vehiculo.sistema_activo):
             continue
 
         # =====================================================
@@ -735,6 +743,15 @@ def generar_alertas_vehiculos():
 
     for item in items:
 
+        if (
+            not item.vehiculo
+            or not sistema_activo(item.vehiculo.sistema_activo)
+        ):
+            resolver_alertas_mantenimiento(
+                vehiculo_plan_item_id=item.id
+            )
+            continue
+
         estado = item.calcular_estado()
 
         # -----------------------------------------
@@ -809,6 +826,25 @@ def generar_alertas_documentos():
     hoy = date.today()
 
     for doc in documentos:
+
+        vehiculo_doc = getattr(doc, 'vehiculo', None)
+
+        if not vehiculo_doc:
+            vehiculo_doc = Vehiculo.query.get(doc.vehiculo_id)
+
+        if (
+            not vehiculo_doc
+            or not sistema_activo(vehiculo_doc.sistema_activo)
+        ):
+            resolver_alertas_documento(
+                vehiculo_id=doc.vehiculo_id,
+                categoria=(
+                    doc.documento_tipo.nombre
+                    if doc.documento_tipo
+                    else None
+                )
+            )
+            continue
 
         if not doc.fecha_vencimiento:
             continue
@@ -931,6 +967,9 @@ def generar_alertas_velocidad():
         if not vehiculo:
             continue
 
+        if not sistema_activo(vehiculo.sistema_activo):
+            continue
+
         prioridad = (
             'CRITICA'
             if velocidad >= 100
@@ -996,6 +1035,9 @@ def generar_alertas_apagado():
         )
 
         if not vehiculo:
+            continue
+
+        if not sistema_activo(vehiculo.sistema_activo):
             continue
 
         metadata = {
@@ -1207,6 +1249,9 @@ def generar_alertas_maquinaria():
         if not maquinaria:
             continue
 
+        if not sistema_activo(maquinaria.sistema_activo):
+            continue
+
         if not item.frecuencia_horas:
             continue
 
@@ -1377,6 +1422,25 @@ def generar_alertas_documentos_maquinaria():
     hoy = date.today()
 
     for doc in documentos:
+
+        maquinaria_doc = getattr(doc, 'maquinaria', None)
+
+        if not maquinaria_doc:
+            maquinaria_doc = Maquinaria.query.get(doc.maquinaria_id)
+
+        if (
+            not maquinaria_doc
+            or not sistema_activo(maquinaria_doc.sistema_activo)
+        ):
+            resolver_alertas_documento_maquinaria(
+                maquinaria_id=doc.maquinaria_id,
+                categoria=(
+                    doc.documento_tipo.nombre
+                    if doc.documento_tipo
+                    else None
+                )
+            )
+            continue
 
         if not doc.fecha_vencimiento:
             continue
