@@ -2022,8 +2022,10 @@ def calcular_ranking(
         if (activo.get("uso") or 0) > 0
     ]
 
-    if activos_con_uso:
-        activos = activos_con_uso
+    if not activos_con_uso:
+        return [], []
+
+    activos = activos_con_uso
 
     indicador = (
         indicador
