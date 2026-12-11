@@ -49,6 +49,26 @@ def _vehiculo_opcion(vehiculo):
     }
 
 
+def _es_tractomula(vehiculo):
+    """
+    Solo las tractomulas pueden actuar como cabezote en este flujo.
+    Se incluyen Tractomula y Mini-Tractomula del catálogo.
+    """
+
+    if not vehiculo or not vehiculo.tipo_vehiculo:
+        return False
+
+    nombre = (
+        vehiculo.tipo_vehiculo.nombre
+        or ""
+    ).strip().upper()
+
+    return (
+        vehiculo.tipo_vehiculo.es_automotor
+        and "TRACT" in nombre
+    )
+
+
 # ============================================================
 # OPCIONES PARA EL FORMULARIO
 # ============================================================
@@ -66,10 +86,7 @@ def opciones():
     automotores = [
         vehiculo
         for vehiculo in automotores
-        if (
-            vehiculo.tipo_vehiculo
-            and vehiculo.tipo_vehiculo.es_automotor
-        )
+        if _es_tractomula(vehiculo)
     ]
 
     no_automotores = (
@@ -180,12 +197,9 @@ def crear():
             404
         )
 
-    if (
-        not cabezote.tipo_vehiculo
-        or not cabezote.tipo_vehiculo.es_automotor
-    ):
+    if not _es_tractomula(cabezote):
         return _error(
-            "El vehículo seleccionado como cabezote debe ser automotor."
+            "El cabezote debe ser una tractomula."
         )
 
     if (

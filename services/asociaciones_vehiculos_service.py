@@ -79,9 +79,18 @@ def propagar_kilometraje_cabezote(
     if not cabezote or lectura_km is None:
         return None
 
+    if not cabezote.tipo_vehiculo:
+        return None
+
+    nombre_tipo = (
+        cabezote.tipo_vehiculo.nombre
+        or ""
+    ).strip().upper()
+
+    # Solo las tractomulas pueden ser cabezote de este flujo.
     if (
-        cabezote.tipo_vehiculo
-        and not cabezote.tipo_vehiculo.es_automotor
+        not cabezote.tipo_vehiculo.es_automotor
+        or "TRACT" not in nombre_tipo
     ):
         return None
 
