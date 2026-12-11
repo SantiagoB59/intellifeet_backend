@@ -379,21 +379,35 @@ class Vehiculo(db.Model):
         parametrización.
         """
 
+        km_actual = self.km_actual or 0
+
         if self.km_gps is None:
-            return self.km_actual or 0
+            return km_actual
 
         if self.km_gps_inicial is None:
-            return self.km_actual or 0
+            return km_actual
 
         if self.km_base_control is None:
-            return self.km_actual or 0
+            return km_actual
 
-        recorrido = self.km_gps - self.km_gps_inicial
-
-        return int(
-            self.km_base_control +
-            recorrido
+        recorrido = (
+            (self.km_gps or 0)
+            - (self.km_gps_inicial or 0)
         )
+
+        # Si el GPS todavía no tiene avance, no debe borrar el
+        # kilometraje registrado en el preoperacional o en tanqueo.
+        if recorrido <= 0:
+            return km_actual
+
+        km_gps_estimado = int(
+            (self.km_base_control or 0)
+            + recorrido
+        )
+
+        # El kilometraje del activo nunca debe disminuir: se toma
+        # el mayor entre la lectura manual/preoperacional y el GPS.
+        return max(km_actual, km_gps_estimado)
 
     @property
     def km_total(self):
@@ -2230,6 +2244,16 @@ class AsociacionVehiculo(db.Model):
                 cabezote.tipo_vehiculo.nombre
                 if cabezote and cabezote.tipo_vehiculo
                 else None
+            ),
+
+            "cabezote_km_actual": (
+                cabezote.km_actual
+                if cabezote else None
+            ),
+
+            "cabezote_km_estimado": (
+                cabezote.km_estimado
+                if cabezote else None
             ),
 
             "no_automotor_placa": (
