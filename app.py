@@ -2,8 +2,9 @@
 # APP PRINCIPAL
 # ==============================
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, send_from_directory, request
 from flask_cors import CORS
+from flask_jwt_extended import verify_jwt_in_request
 import os
 import sys
 
@@ -83,7 +84,9 @@ def create_app():
                 "origins": [
                     "http://localhost:4200",
                     "http://localhost:50698",
-                    "http://127.0.0.1:50698"
+                    "http://127.0.0.1:50698",
+                    "https://intellifleet.sbtechgroup.com",
+                    "https://www.intellifleet.sbtechgroup.com"
                 ]
             }
         },
@@ -91,7 +94,32 @@ def create_app():
         allow_headers=["Content-Type", "Authorization"],
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
     )
-    
+
+    # ==============================
+    # SEGURIDAD: JWT EN TODA LA API
+    # ==============================
+    # Rutas que deben seguir siendo públicas.
+    RUTAS_PUBLICAS = {
+        "/api/auth/login",
+        "/api/health",
+    }
+
+    @app.before_request
+    def exigir_autenticacion():
+        # Solo se protege la API. El frontend y /uploads siguen públicos.
+        if not request.path.startswith("/api/"):
+            return None
+
+        # Los preflight de CORS no llevan token.
+        if request.method == "OPTIONS":
+            return None
+
+        if request.path.rstrip("/") in RUTAS_PUBLICAS:
+            return None
+
+        # Responde 401 si falta el token o está vencido/inválido.
+        verify_jwt_in_request()
+        return None
 
     # ==============================
     # CARPETAS
@@ -172,6 +200,17 @@ def create_app():
 
         return response
 
+    @app.after_request
+    def cabeceras_seguridad(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(self), geolocation=(self), microphone=()"
+        )
+        return response
+
     # ==============================
     # SERVIR IMÁGENES
     # ==============================
@@ -187,6 +226,16 @@ def create_app():
         return jsonify({
             "message": "🚛 API Intellifeet funcionando",
             "status": "ok"
+        })
+
+    # ==============================
+    # MONITOREO / UPTIME
+    # ==============================
+    @app.route('/api/health')
+    def health():
+        return jsonify({
+            "status": "ok",
+            "service": "intellifeet-api"
         })
 
     # ==============================
