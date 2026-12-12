@@ -24,3 +24,9 @@ class Config:
     MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
 
     MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER")
+
+    # Correo que recibe las solicitudes de demostración de la landing.
+    MAIL_DEMO_RECIPIENT = os.getenv(
+        "MAIL_DEMO_RECIPIENT",
+        "ferneysantiagobonillacamargo@gmail.com"
+    )

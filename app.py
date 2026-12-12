@@ -47,6 +47,7 @@ from routes.tanqueos import tanqueos_bp
 from routes.consorcios import consorcios_bp
 from routes.asociaciones_vehiculos import asociaciones_vehiculos_bp
 from routes.auditoria import auditoria_bp
+from routes.solicitudes_demo import solicitudes_demo_bp
 from services.auditoria_service import (
     registrar_desde_request,
     asegurar_tabla_auditoria
@@ -114,6 +115,10 @@ def create_app():
         if request.method == "OPTIONS":
             return None
 
+        # Endpoints públicos de captación (formulario de demo).
+        if request.path.startswith("/api/public/"):
+            return None
+
         if request.path.rstrip("/") in RUTAS_PUBLICAS:
             return None
 
@@ -161,6 +166,7 @@ def create_app():
         url_prefix="/api/asociaciones-vehiculos"
     )
     app.register_blueprint(auditoria_bp, url_prefix="/api/auditoria")
+    app.register_blueprint(solicitudes_demo_bp)
 
     # ==============================
     # ARRANQUE AUTOMÁTICO DE BASE DE DATOS
@@ -190,6 +196,16 @@ def create_app():
             asegurar_tabla_auditoria()
     except Exception as e:
         print(f"No se pudo verificar la tabla de auditoría: {e}")
+
+    try:
+        from services.solicitud_demo_service import (
+            asegurar_tabla_solicitudes_demo
+        )
+
+        with app.app_context():
+            asegurar_tabla_solicitudes_demo()
+    except Exception as e:
+        print(f"No se pudo verificar la tabla de solicitudes de demo: {e}")
 
     @app.after_request
     def auditar_movimiento(response):

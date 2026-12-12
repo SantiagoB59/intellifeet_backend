@@ -4419,3 +4419,42 @@ class AuditoriaMovimiento(db.Model):
             'ruta': self.ruta,
             'status_code': self.status_code,
         }
+
+
+# ==========================
+# SOLICITUDES DE DEMOSTRACIÓN
+# ==========================
+class SolicitudDemo(db.Model):
+    __tablename__ = 'solicitudes_demo'
+
+    id = db.Column(db.Integer, primary_key=True)
+    nombre = db.Column(db.String(150), nullable=False)
+    empresa = db.Column(db.String(150), nullable=False)
+    email = db.Column(db.String(150), nullable=False)
+    telefono = db.Column(db.String(50), nullable=False)
+    cantidad_vehiculos = db.Column(db.Integer)
+    tipo_operacion = db.Column(db.String(100))
+    mensaje = db.Column(db.Text)
+    estado = db.Column(db.String(30), nullable=False, default='nuevo')
+    origen = db.Column(db.String(100), default='landing')
+    ip = db.Column(db.String(64))
+    user_agent = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, server_default=db.func.now())
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'nombre': self.nombre,
+            'empresa': self.empresa,
+            'email': self.email,
+            'telefono': self.telefono,
+            'cantidad_vehiculos': self.cantidad_vehiculos,
+            'tipo_operacion': self.tipo_operacion,
+            'mensaje': self.mensaje,
+            'estado': self.estado,
+            'origen': self.origen,
+            'created_at': (
+                self.created_at.isoformat()
+                if self.created_at else None
+            ),
+        }
