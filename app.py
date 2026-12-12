@@ -5,6 +5,15 @@
 from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
 import os
+import sys
+
+# En Windows la consola puede usar cp1252 y los mensajes con
+# emojis del scheduler/sockets rompen el arranque. Se fuerza UTF-8.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
 
 from extensions import db, migrate, jwt
 from config import Config
@@ -124,6 +133,18 @@ def create_app():
         url_prefix="/api/asociaciones-vehiculos"
     )
     app.register_blueprint(auditoria_bp, url_prefix="/api/auditoria")
+
+    # ==============================
+    # ARRANQUE AUTOMÁTICO DE BASE DE DATOS
+    # Crea tablas/columnas faltantes y siembra los catálogos base.
+    # ==============================
+    try:
+        from services.bootstrap import asegurar_base_datos
+
+        with app.app_context():
+            asegurar_base_datos(app)
+    except Exception as e:
+        print(f"No se pudo preparar la base de datos: {e}")
 
     # ==============================
     # ESQUEMA DE CONSORCIOS / AUDITORÍA

@@ -10,9 +10,17 @@ from models import (
 
 from datetime import date
 
+from utils.auth import proteger_blueprint_por_roles
+
 maquinaria_plan_bp = Blueprint(
     'maquinaria_plan',
     __name__
+)
+
+proteger_blueprint_por_roles(
+    maquinaria_plan_bp,
+    ("admin", "administrador", "supervisor", "mecanico"),
+    "Los operadores no pueden administrar planes de mantenimiento."
 )
 
 # =========================================
@@ -32,15 +40,21 @@ def crear_plan(maquinaria_id):
         maquinaria.horometro_actual or 0
     )
 
-    plan_item = PlanItem.query.get(
-        data.get('plan_item_id')
+    plan_item_id = data.get('plan_item_id')
+
+    plan_item = (
+        PlanItem.query.get(plan_item_id)
+        if plan_item_id else None
     )
+
+    # =====================================
+    # CORRECTIVO: SIN PROGRAMACIÓN
+    # =====================================
 
     es_correctivo = (
         codigo_tipo_mantenimiento(
             plan_item.tipo_mantenimiento
-            if plan_item
-            else None
+            if plan_item else None
         ) == 'CR'
     )
 
@@ -74,7 +88,7 @@ def crear_plan(maquinaria_id):
     mpi = MaquinariaPlanItem(
         maquinaria_id=maquinaria.id,
 
-        plan_item_id=data.get('plan_item_id'),
+        plan_item_id=plan_item_id,
 
         frecuencia_horas=(
             None if es_correctivo
@@ -197,6 +211,17 @@ def completar(id):
 
     data = request.get_json() or {}
 
+    # =========================================
+    # TIPO DE MANTENIMIENTO
+    # =========================================
+
+    es_correctivo = (
+        mpi.plan_item
+        and codigo_tipo_mantenimiento(
+            mpi.plan_item.tipo_mantenimiento
+        ) == 'CR'
+    )
+
     horas_programadas = data.get(
         'horas_programadas'
     )
@@ -205,7 +230,7 @@ def completar(id):
     # VALIDAR HORAS PROGRAMADAS
     # =========================================
 
-    if horas_programadas is None:
+    if horas_programadas is None and not es_correctivo:
 
         # Si no viene desde frontend,
         # buscamos la primera ocurrencia pendiente
@@ -234,40 +259,42 @@ def completar(id):
 
         horas_programadas = pendientes[0]
 
-    horas_programadas = int(horas_programadas)
-
     # =========================================
     # VALIDAR QUE LA OCURRENCIA PERTENEZCA AL PLAN
     # =========================================
 
-    ocurrencias = mpi.calcular_ocurrencias()
+    if horas_programadas is not None:
 
-    if horas_programadas not in ocurrencias:
+        horas_programadas = int(horas_programadas)
 
-        return jsonify({
-            "error": (
-                "La hora programada no corresponde "
-                "a una ocurrencia válida del plan"
-            )
-        }), 400
+        ocurrencias = mpi.calcular_ocurrencias()
 
-    # =========================================
-    # VERIFICAR SI YA FUE COMPLETADA
-    # =========================================
+        if horas_programadas not in ocurrencias:
 
-    existente = MaquinariaMantenimiento.query.filter_by(
-        maquinaria_id=mpi.maquinaria_id,
-        maquinaria_plan_item_id=mpi.id,
-        horas_programadas=horas_programadas,
-        completado=True
-    ).first()
+            return jsonify({
+                "error": (
+                    "La hora programada no corresponde "
+                    "a una ocurrencia válida del plan"
+                )
+            }), 400
 
-    if existente:
+        # =========================================
+        # VERIFICAR SI YA FUE COMPLETADA
+        # =========================================
 
-        return jsonify({
-            "error": "Esta ocurrencia ya fue completada",
-            "mantenimiento": existente.to_dict()
-        }), 409
+        existente = MaquinariaMantenimiento.query.filter_by(
+            maquinaria_id=mpi.maquinaria_id,
+            maquinaria_plan_item_id=mpi.id,
+            horas_programadas=horas_programadas,
+            completado=True
+        ).first()
+
+        if existente:
+
+            return jsonify({
+                "error": "Esta ocurrencia ya fue completada",
+                "mantenimiento": existente.to_dict()
+            }), 409
 
     # =========================================
     # HORAS REALES
@@ -315,14 +342,20 @@ def completar(id):
     # ACTUALIZAR ÚLTIMA EJECUCIÓN
     # =========================================
 
-    mpi.ultima_horas = horas_actuales
-    mpi.ultima_fecha = date.today()
+    # Un correctivo no reinicia el ciclo del plan.
+    if not es_correctivo:
+
+        mpi.ultima_horas = horas_actuales
+        mpi.ultima_fecha = date.today()
 
     # IMPORTANTE:
     # NO modificar horas_base
     #
-    # horas_base sigue siendo la hora
-    # desde la cual nació el plan.
+    # horas_base sigue siendo la hora desde la cual nacio el plan.
+
+    # CORRECTIVO: no vuelve a pedirse
+    if es_correctivo:
+        mpi.activo = False
 
     db.session.commit()
 
@@ -334,6 +367,7 @@ def completar(id):
         "message": "Mantenimiento registrado",
         "mantenimiento": mantenimiento.to_dict()
     }), 201
+
 
 # =========================================
 # EDITAR PLAN MAQUINARIA

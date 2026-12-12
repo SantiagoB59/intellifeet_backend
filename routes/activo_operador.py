@@ -131,6 +131,40 @@ def eliminar(id):
 
         return jsonify({
             "success": True,
+            "data": dato if isinstance(dato, dict) else dato.to_dict()
+        })
+
+    except Exception as e:
+
+        return jsonify({
+            "success": False,
+            "message": str(e)
+        }), 400
+
+
+# ==========================================
+# CAMBIAR ESTADO
+# ==========================================
+
+@activo_operador_bp.route("/<int:id>/estado", methods=["PUT"])
+@jwt_required()
+def cambiar_estado(id):
+
+    try:
+
+        data = request.get_json() or {}
+        activo = data.get("activo")
+
+        if activo is None:
+            return jsonify({
+                "success": False,
+                "message": "Debe indicar el estado"
+            }), 400
+
+        dato = ActivoOperadorService.cambiar_estado(id, activo)
+
+        return jsonify({
+            "success": True,
             "data": dato.to_dict()
         })
 

@@ -14,7 +14,7 @@ from services.inspecciones_service import InspeccionService
 from extensions import db
 
 from werkzeug.utils import secure_filename
-from models import Inspeccion
+
 from datetime import datetime
 
 import os
@@ -22,7 +22,7 @@ import uuid
 import traceback
 
 from io import BytesIO
-
+from models import Inspeccion
 from reportlab.platypus import (
     SimpleDocTemplate,
     Paragraph,
@@ -43,6 +43,40 @@ inspecciones_bp = Blueprint(
 
 import traceback
 
+
+@inspecciones_bp.route("/mis-activos", methods=["GET"])
+@jwt_required()
+def mis_activos_inspeccion():
+
+    """
+    Activos que el usuario puede inspeccionar.
+    Los roles administrativos pueden tener varios asignados.
+    """
+
+    try:
+
+        usuario = obtener_usuario_actual()
+        usuario_id = usuario["id"]
+
+        activos = InspeccionService.obtener_activos_usuario(
+            usuario_id
+        )
+
+        return jsonify({
+            "success": True,
+            "data": activos
+        })
+
+    except Exception as e:
+
+        traceback.print_exc()
+
+        return jsonify({
+            "success": False,
+            "message": str(e)
+        }), 400
+
+
 @inspecciones_bp.route("/mi-plantilla", methods=["GET"])
 @jwt_required()
 def mi_plantilla():
@@ -53,10 +87,22 @@ def mi_plantilla():
         usuario_id = usuario["id"]
 
         # =====================================================
-        # ACTIVO ASIGNADO AL OPERADOR
+        # ACTIVO ELEGIDO (ADMINISTRADORES) O ASIGNADO (OPERADOR)
         # =====================================================
 
-        activo = InspeccionService.obtener_activo_operador(
+        tipo_activo = request.args.get("tipo_activo")
+        activo_id = request.args.get("activo_id")
+
+        if tipo_activo and activo_id:
+            activo = InspeccionService.obtener_activo_usuario(
+                usuario_id, tipo_activo, activo_id
+            )
+        else:
+            activo = InspeccionService.obtener_activo_operador(
+                usuario_id
+            )
+
+        activos_disponibles = InspeccionService.obtener_activos_usuario(
             usuario_id
         )
 
@@ -240,7 +286,24 @@ def mi_plantilla():
             # PLANTILLA
             # -------------------------------------------------
 
-            "plantilla": plantilla.to_dict()
+            "tipo_medicion": (
+                "HOROMETRO"
+                if activo["tipo"] == "MAQUINARIA"
+                else (
+                    "KILOMETRAJE"
+                    if activo["tipo"] == "VEHICULO"
+                    and plantilla.tipo_medicion != "NINGUNO"
+                    else plantilla.tipo_medicion
+                )
+            ),
+
+            "plantilla": plantilla.to_dict(),
+
+            # -------------------------------------------------
+            # ACTIVOS QUE PUEDE ELEGIR EL USUARIO
+            # -------------------------------------------------
+
+            "activos_disponibles": activos_disponibles
 
         })
 
@@ -266,6 +329,8 @@ def iniciar_inspeccion():
 
         inspeccion = InspeccionService.iniciar_inspeccion(
             usuario_id,
+            tipo_activo=data.get("tipo_activo"),
+            activo_id=data.get("activo_id"),
             consorcio_id=data.get("consorcio_id")
         )
 
@@ -1563,8 +1628,9 @@ def consultar_sincronizacion(uuid_sync):
             "message": (
                 "No fue posible consultar la sincronización."
             )
-        }), 500 
+        }), 500
         
+
 
 # ==========================================================
 # SINCRONIZAR ANOMALÍA MÓVIL INDEPENDIENTEMENTE

@@ -10,9 +10,17 @@ from models import (
 
 from datetime import date
 
+from utils.auth import proteger_blueprint_por_roles
+
 mantenimiento_plan_bp = Blueprint(
     'mantenimiento_plan',
     __name__
+)
+
+proteger_blueprint_por_roles(
+    mantenimiento_plan_bp,
+    ("admin", "administrador", "supervisor", "mecanico"),
+    "Los operadores no pueden administrar planes de mantenimiento."
 )
 
 # =========================================
@@ -50,6 +58,10 @@ def crear_plan_vehiculo(vehiculo_id):
     plan_item = PlanItem.query.get_or_404(
         plan_item_id
     )
+
+    # =====================================
+    # CORRECTIVO: SIN PROGRAMACIÓN
+    # =====================================
 
     es_correctivo = (
         codigo_tipo_mantenimiento(
@@ -227,7 +239,7 @@ def completar(id):
 
         km=km_actual,
 
-        tipo=(
+        tipo=codigo_tipo_mantenimiento(
             vpi.plan_item.tipo_mantenimiento
             if vpi.plan_item else None
         )
@@ -238,14 +250,31 @@ def completar(id):
     )
 
     # =====================================
+    # CORRECTIVO: NO REINICIA CICLO
+    # =====================================
+
+    es_correctivo = (
+        (vpi.plan_item and vpi.plan_item.tipo_mantenimiento == 'CORRECTIVO')
+        or codigo_tipo_mantenimiento(
+            vpi.plan_item.tipo_mantenimiento if vpi.plan_item else None
+        ) == 'CR'
+    )
+
+    # =====================================
     # 🔥 REINICIAR CICLO
     # =====================================
 
-    if vpi.tipo_control == 'KM':
-        vpi.ultimo_km = km_actual
+    if not es_correctivo:
 
-    if vpi.tipo_control == 'DIAS':
-        vpi.ultima_fecha = date.today()
+        if vpi.tipo_control == 'KM':
+            vpi.ultimo_km = km_actual
+
+        if vpi.tipo_control == 'DIAS':
+            vpi.ultima_fecha = date.today()
+
+    # CORRECTIVO: no vuelve a pedirse
+    if es_correctivo:
+        vpi.activo = False
 
     db.session.commit()
 
@@ -272,6 +301,9 @@ def get_plan_items():
         for i in items
     ])
 
+
+# =========================================
+# 📌 6. EDITAR PLAN VEHÍCULO
 # =========================================
 @mantenimiento_plan_bp.route(
     '/plan/<int:id>',

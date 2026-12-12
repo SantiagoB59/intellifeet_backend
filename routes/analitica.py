@@ -203,7 +203,8 @@ def obtener_metricas_tanqueo(
     tipo_activo,
     activo_id,
     fecha_inicio,
-    fecha_fin
+    fecha_fin,
+    activo_tipo=None
 ):
     """
     Calcula las métricas de combustible a partir de los tanqueos
@@ -220,7 +221,15 @@ def obtener_metricas_tanqueo(
 
     if activo_id is not None:
 
-        if tipo_activo == "VEHICULOS":
+        if activo_tipo == "VEHICULO":
+
+            filtros["vehiculo_id"] = activo_id
+
+        elif activo_tipo == "MAQUINARIA":
+
+            filtros["maquinaria_id"] = activo_id
+
+        elif tipo_activo == "VEHICULOS":
 
             filtros["vehiculo_id"] = activo_id
 
@@ -2305,6 +2314,21 @@ def obtener_analitica():
             obtener_filtros()
         )
 
+        activo_tipo = (
+            request.args.get(
+                "activo_tipo",
+                ""
+            )
+            .strip()
+            .upper()
+        )
+
+        if activo_tipo not in (
+            "VEHICULO",
+            "MAQUINARIA"
+        ):
+            activo_tipo = None
+
         # ----------------------------------------------------
         # ACTIVOS
         # ----------------------------------------------------
@@ -2318,6 +2342,18 @@ def obtener_analitica():
             tipo_activo,
             activo_id
         )
+
+        # Un mismo id puede existir en vehículos y maquinaria.
+        # El tipo enviado por el selector evita mezclar ambos.
+        if activo_id is not None:
+
+            if activo_tipo == "VEHICULO":
+
+                maquinaria = []
+
+            elif activo_tipo == "MAQUINARIA":
+
+                vehiculos = []
 
         # ----------------------------------------------------
         # IDs
@@ -2341,7 +2377,8 @@ def obtener_analitica():
             tipo_activo,
             activo_id,
             fecha_inicio,
-            fecha_fin
+            fecha_fin,
+            activo_tipo
         )
 
         resumen_tanqueo = (
@@ -2902,9 +2939,22 @@ def obtener_analitica():
         # ACTIVOS PARA SELECT ANGULAR
         # ----------------------------------------------------
 
+        # El listado del selector debe conservar todos los activos
+        # del tipo seleccionado, aunque la analítica esté filtrada
+        # por un activo específico.
         activos = []
 
-        for vehiculo in vehiculos:
+        vehiculos_selector = obtener_vehiculos(
+            tipo_activo,
+            None
+        )
+
+        maquinaria_selector = obtener_maquinaria(
+            tipo_activo,
+            None
+        )
+
+        for vehiculo in vehiculos_selector:
 
             activos.append({
 
@@ -2918,7 +2968,7 @@ def obtener_analitica():
                     "VEHICULO"
             })
 
-        for maquina in maquinaria:
+        for maquina in maquinaria_selector:
 
             activos.append({
 
