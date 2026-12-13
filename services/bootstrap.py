@@ -96,6 +96,9 @@ COLUMNAS_COMPLEMENTARIAS = {
         ("activo", "TINYINT(1) DEFAULT 1"),
         ("created_at", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"),
     ],
+    "tipos_maquinaria": [
+        ("activo", "TINYINT(1) NOT NULL DEFAULT 1"),
+    ],
     "vehiculo_plan_item": [
         ("frecuencia_horas", "INT(11) NULL"),
         ("ultima_horas", "INT(11) DEFAULT 0"),

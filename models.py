@@ -185,12 +185,17 @@ class TipoVehiculo(db.Model):
     nombre = db.Column(db.String(50), unique=True)
     codigo = db.Column(db.String(20))
     es_automotor = db.Column(db.Boolean, nullable=False, default=True)
+    descripcion = db.Column(db.String(255))
+    activo = db.Column(db.Boolean, default=True)
+
     def to_dict(self):
         return {
             "id": self.id,
             "nombre": self.nombre,
             "codigo": self.codigo,
-            "es_automotor": self.es_automotor
+            "es_automotor": self.es_automotor,
+            "descripcion": self.descripcion,
+            "activo": self.activo if self.activo is not None else True,
         }
 
 
@@ -552,6 +557,7 @@ class DocumentoTipo(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     nombre = db.Column(db.String(100))
+    requiere_numero = db.Column(db.Boolean, default=True)
 
 
 # ==========================
@@ -1404,6 +1410,12 @@ class TipoMaquinaria(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     nombre = db.Column(db.String(50), unique=True, nullable=False)
+    activo = db.Column(
+        db.Boolean,
+        default=True,
+        nullable=False,
+        server_default="1",
+    )
 
 
 class Maquinaria(db.Model):
